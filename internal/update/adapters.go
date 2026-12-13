@@ -26,6 +26,8 @@ func DesktopArch(value string) string {
 	switch strings.ToLower(value) {
 	case "aarch64", "arm64":
 		return "arm64"
+	case "armv7", "armv7l", "armhf", "arm":
+		return "armv7"
 	case "x86_64", "amd64", "x64":
 		return "x64"
 	case "i686", "i386", "ia32", "x86":

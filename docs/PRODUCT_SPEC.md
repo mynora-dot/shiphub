@@ -95,7 +95,7 @@
    - **定时兜底**：内置定时巡检器（默认每 30 分钟执行一次，可配置），比对各仓库最新 Release，防止 Webhook 偶发丢包或网络抖动导致漏同步。
    - **手动触发**：管理端支持对单个 App 或全部 App 一键触发「立即同步」。
    - **产物自动识别（Platform / Arch / Format 解析）**：
-     - 自动根据 Asset 文件名规则识别 `platform`（`android`/`ios`/`macos`/`windows`/`linux`）与 `arch`（`arm64`/`x64`/`x86`/`universal`），同时支持在 `apps.yaml` 中为特殊命名项目配置自定义正则映射规则。
+     - 自动根据 Asset 文件名规则识别 `platform`（`android`/`ios`/`macos`/`windows`/`linux`）与 `arch`（`arm64`/`armv7`/`x64`/`x86`/`universal`），同时支持在 `apps.yaml` 中为特殊命名项目配置自定义正则映射规则。
      - 自动提取或计算 `sha256`（优先读取同 Release 下的 `SHA256SUMS.txt` / `.sha256` 文件；若未提供，则在拉取转存 OSS 或本地缓存时实时流式计算并回填入库）。
 2. **多维度版本检查逻辑**
    - 客户端请求携带：`app_id`、`platform`、`arch`（可选）、`channel`（默认 `stable`，可选 `beta`）、`current_version`（SemVer，如 `1.2.3`）、`device_id`（灰度可选）。

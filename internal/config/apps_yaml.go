@@ -167,7 +167,7 @@ func Platform(s string) bool {
 }
 
 func Arch(s string) bool {
-	return slices.Contains([]string{"arm64", "x64", "x86", "universal"}, s)
+	return slices.Contains([]string{"arm64", "armv7", "x64", "x86", "universal"}, s)
 }
 
 func ID(s string) bool { return appID.MatchString(s) }

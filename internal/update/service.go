@@ -71,7 +71,7 @@ type Asset struct {
 	Expires   time.Time `json:"expires_at"`
 	Format    string    `json:"-"`
 	SHA512    string    `json:"-"`
-	Signature string    `json:"-"`
+	Signature string    `json:"signature,omitempty"`
 	Revision  string    `json:"-"`
 }
 

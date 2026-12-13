@@ -276,7 +276,7 @@ export function UpdateSimulatorDrawer({ apps, mock, onClose }: { apps: AppItem[]
           {platforms.map((value) => <option key={value}>{value}</option>)}
         </select></Field>
         <Field label="arch"><select className="sh-select" value={selectedArch} onChange={(e) => setArch(e.target.value)}>
-          {['x64', 'arm64', 'x86', 'universal'].map((value) => <option key={value}>{value}</option>)}
+          {['x64', 'arm64', 'armv7', 'x86', 'universal'].map((value) => <option key={value}>{value}</option>)}
         </select></Field>
         <Field label="channel"><select className="sh-select" value={selectedChannel ?? ''} onChange={(e) => setChannel(e.target.value as Channel)}>
           {channels.length === 0 && <option value="">未配置通道</option>}{channels.map((value) => <option key={value}>{value}</option>)}

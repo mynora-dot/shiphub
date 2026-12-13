@@ -8,6 +8,9 @@ import (
 func TestAssetAndChecksums(t *testing.T) {
 	for _, c := range []struct{ name, platform, arch string }{
 		{"release-arm64-v8a.apk", "android", "arm64"},
+		{"nora-music-1.2.3-armeabi-v7a.apk", "android", "armv7"},
+		{"app-linux-armv7l.AppImage", "linux", "armv7"},
+		{"App-x86-setup.exe", "windows", "x86"},
 		{"App-x64-universal.dmg", "macos", "universal"},
 		{"App-win64.exe", "windows", "x64"},
 		{"app-linux-x86_64.AppImage", "linux", "x64"},

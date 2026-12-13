@@ -70,7 +70,9 @@ func ParseAsset(name string, overrides []config.MatchRule) (PlatformAsset, bool)
 		out.Arch = "arm64"
 	case hasAny(n, "x86_64", "amd64", "x64", "win64"):
 		out.Arch = "x64"
-	case hasAny(n, "i386", "ia32", "armeabi-v7a", "win32") || x86Name.MatchString(n):
+	case hasAny(n, "armeabi-v7a", "armv7", "armhf"):
+		out.Arch = "armv7"
+	case hasAny(n, "i386", "ia32", "win32") || x86Name.MatchString(n):
 		out.Arch = "x86"
 	}
 	return out, out.Platform != ""

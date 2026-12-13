@@ -456,7 +456,7 @@ CREATE TABLE IF NOT EXISTS release_assets (
     github_asset_id       INTEGER NOT NULL,
     file_name             TEXT NOT NULL,
     platform              TEXT NOT NULL,                 -- android | ios | macos | windows | linux | universal
-    arch                  TEXT NOT NULL DEFAULT 'universal', -- arm64 | x64 | x86 | universal
+    arch                  TEXT NOT NULL DEFAULT 'universal', -- arm64 | armv7 | x64 | x86 | universal
     file_format           TEXT NOT NULL DEFAULT '',      -- apk | ipa | dmg | exe | msi | appimage | zip
     content_type          TEXT NOT NULL DEFAULT 'application/octet-stream',
     size_bytes            INTEGER NOT NULL DEFAULT 0,
@@ -723,7 +723,8 @@ func (r *StorageRouter) Resolve(explicitStorage string, appDefaultStorage string
 - **架构识别**：
   - `arm64` / `aarch64` / `arm64-v8a` / `apple-silicon` → `arm64`
   - `x86_64` / `amd64` / `x64` / `win64` → `x64`
-  - `x86` / `i386` / `ia32` / `armeabi-v7a` → `x86`
+  - `armeabi-v7a` / `armv7` / `armhf` → `armv7`
+- `x86` / `i386` / `ia32` → `x86`
   - 未匹配到特定架构或含 `universal` → `universal`
 
 ---
@@ -838,7 +839,7 @@ ORDER BY manifest_updated_at DESC;
 - **请求**：`GET /api/v1/apps/{app_id}/updates/latest`
 - **Query 参数**：
   - `platform`（必填）：`android | ios | macos | windows | linux`
-  - `arch`（可选）：`arm64 | x64 | x86 | universal`
+  - `arch`（可选）：`arm64 | armv7 | x64 | x86 | universal`
   - `channel`（可选，默认 `stable`）：`stable | beta`
   - `current_version`（可选）：客户端当前 SemVer，如 `1.1.0`
   - `device_id`（可选）：灰度白名单标识

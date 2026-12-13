@@ -28,20 +28,20 @@ import { StoreView } from './views/StoreView';
 import { SystemView } from './views/SystemView';
 
 const navigation = [
-  { title: '核心分发', items: [
-    { id: 'dashboard', label: '概览仪表盘', icon: LayoutDashboard },
-    { id: 'apps', label: '应用与更新中心', icon: Package },
-    { id: 'store', label: '通用资源商店', icon: ShoppingBag },
-    { id: 'storage', label: '多驱动 OSS 与缓存', icon: HardDrive },
-    { id: 'tokens', label: 'GitHub 凭证管理', icon: KeyRound },
+  { title: '分发', items: [
+    { id: 'dashboard', label: '概览', icon: LayoutDashboard },
+    { id: 'apps', label: '应用管理', icon: Package },
+    { id: 'store', label: '资源商店', icon: ShoppingBag },
+    { id: 'storage', label: '存储管理', icon: HardDrive },
+    { id: 'tokens', label: 'GitHub 凭证', icon: KeyRound },
   ] },
   { title: '治理', items: [
-    { id: 'remoteconfig', label: '远程配置 (ETag)', icon: Sliders },
-    { id: 'beta', label: '灰度白名单与崩溃', icon: Bug },
+    { id: 'remoteconfig', label: '远程配置', icon: Sliders },
+    { id: 'beta', label: '灰度与崩溃', icon: Bug },
   ] },
-  { title: '研发与运维', items: [
-    { id: 'docs', label: 'AI 文档与 MCP', icon: BookOpen },
-    { id: 'system', label: '配置、Webhook 与备份', icon: Settings },
+  { title: '运维', items: [
+    { id: 'docs', label: '文档与 MCP', icon: BookOpen },
+    { id: 'system', label: '系统设置', icon: Settings },
   ] },
 ] as const;
 

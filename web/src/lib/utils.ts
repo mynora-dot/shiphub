@@ -85,6 +85,7 @@ export function parseReleaseFilename(fileName: string): Record<string, string> {
   else if (f.endsWith('.appimage') || f.endsWith('.deb') || f.includes('linux')) platform = 'linux';
 
   if (f.includes('arm64') || f.includes('aarch64')) arch = 'arm64';
+  else if (f.includes('armeabi-v7a') || f.includes('armv7') || f.includes('armhf')) arch = 'armv7';
   else if (f.includes('x64') || f.includes('x86_64') || f.includes('amd64')) arch = 'x64';
   else if (f.includes('x86') || f.includes('i386')) arch = 'x86';
 
