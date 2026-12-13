@@ -1,0 +1,54 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"os"
+	"time"
+
+	"shiphub/internal/config"
+)
+
+type ObjectMeta struct {
+	Key         string `json:"object_key"`
+	SizeBytes   int64  `json:"size_bytes"`
+	ContentType string `json:"content_type,omitempty"`
+	ETag        string `json:"etag,omitempty"`
+}
+
+type StorageProvider interface {
+	Name() string
+	Type() string
+	IsRemote() bool
+	PutObject(ctx context.Context, key string, body io.Reader, size int64, contentType string) error
+	StatObject(ctx context.Context, key string) (*ObjectMeta, error)
+	PresignGetURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error)
+	DeleteObject(ctx context.Context, key string) error
+	HealthCheck(ctx context.Context) (time.Duration, error)
+}
+
+func Disposition(filename string) string {
+	return mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+}
+
+func Fingerprint(provider config.Provider) string {
+	provider.Domain, provider.SignTTL, provider.SecretRef = "", "", ""
+	provider.Enabled = false
+	body, _ := json.Marshal(provider)
+	digest := sha256.Sum256(body)
+	return hex.EncodeToString(digest[:])
+}
+
+func credentialsFor(name string, cfg config.Provider) (id, secret, session string, err error) {
+	id = os.Getenv(cfg.SecretRef + "_ACCESS_KEY_ID")
+	secret = os.Getenv(cfg.SecretRef + "_ACCESS_KEY_SECRET")
+	if id == "" || secret == "" {
+		err = fmt.Errorf("storage_providers.%s.secret_ref: credentials missing from environment", name)
+	}
+	return id, secret, os.Getenv(cfg.SecretRef + "_SESSION_TOKEN"), err
+}

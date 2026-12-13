@@ -1,0 +1,16 @@
+{$SHIPHUB_DOMAIN:hub.yourdomain.com} {
+	# Keep API ETags and byte ranges intact through the reverse proxy.
+	encode /admin/assets/* zstd gzip
+
+	@outside_admin {
+		path /admin /admin/*
+		not remote_ip 127.0.0.1 ::1 100.64.0.0/10 fd7a:115c:a1e0::/48
+	}
+	respond @outside_admin "Forbidden" 403
+
+	# Caddy sets X-Forwarded-For. ShipHub trusts only this container's address
+	# when applying per-IP rate limits. Keep access logs free of signed URL paths.
+	reverse_proxy shiphub:8080 {
+		flush_interval -1
+	}
+}

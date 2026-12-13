@@ -1,0 +1,329 @@
+export type Platform = 'android' | 'ios' | 'macos' | 'windows' | 'linux';
+export type StoreScope = 'app_exclusive' | 'shared';
+export type StoreCategory = 'theme' | 'font' | 'plugin' | 'rule';
+export type StorageType = 'local' | 'aliyun-oss' | 'cloudflare-r2' | 'tencent-cos' | 's3';
+export type Channel = 'stable' | 'beta';
+export const PLATFORMS: Platform[] = ['android', 'ios', 'macos', 'windows', 'linux'];
+
+export interface ApiEnvelope<T> {
+  code: number;
+  message: string;
+  data: T;
+  request_id?: string;
+}
+
+export interface AdminProfile {
+  authenticated: true;
+  username: string;
+  totp_enabled: boolean;
+  auth_mode: 'password' | 'admin_key';
+}
+
+export type LoginCredentials = { username: string; password: string } | { admin_key: string };
+
+export type LoginResult =
+  | (AdminProfile & { requires_2fa: false })
+  | { authenticated: false; requires_2fa: true; challenge_token: string };
+
+export interface TOTPSetup {
+  secret: string;
+  otpauth_uri: string;
+  qr_png_base64: string;
+}
+
+export interface StoragePolicy {
+  auto_oss_threshold_mb: number;
+  default_large_storage: string;
+  local_cache_max_mb: number;
+}
+
+export interface StorageProviderConfig {
+  type: StorageType;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  domain?: string;
+  secret_ref?: string;
+  sign_ttl?: string;
+  enabled: boolean;
+}
+
+export interface StorageProviderItem extends StorageProviderConfig {
+  id: string;
+  name: string;
+  latency_ms?: number;
+  probe_error?: string;
+}
+
+export interface LocalCacheFile {
+  key: string;
+  app_id: string;
+  size_mb: number;
+  last_access: string;
+  kind: 'release' | 'cold' | 'icon';
+  protected?: boolean;
+}
+
+export interface ReleaseAssetItem {
+  id: number;
+  file_name: string;
+  platform: string;
+  arch: string;
+  size_bytes: number;
+  size_label: string;
+  storage_provider: string;
+  sync_status: string;
+  sha256: string;
+  download_url?: string;
+  sync_error?: string;
+  file_format?: string;
+}
+
+export interface ReleaseItem {
+  id: number;
+  tag_name: string;
+  version: string;
+  channel: Channel;
+  published_at: string;
+  force_update: boolean;
+  status: 'active' | 'yanked' | 'draft';
+  changelog?: string;
+  assets: ReleaseAssetItem[];
+}
+
+export interface AppModules {
+  updates: boolean;
+  store: boolean;
+  docs: boolean;
+  remote_config: boolean;
+  crash_report: boolean;
+}
+
+export interface UpdaterAdapters {
+  tauri: boolean;
+  electron: boolean;
+  sparkle: boolean;
+}
+
+export type MinimumVersions = Partial<Record<Platform, string>>;
+
+export interface AppConfiguration {
+  id: string;
+  name: string;
+  description?: string;
+  icon: string;
+  icon_url?: string;
+  enabled: boolean;
+  repo: string;
+  branch?: string;
+  private: boolean;
+  platforms: Platform[];
+  channels?: Channel[];
+  assets_repo: string;
+  assets_branch?: string;
+  storage: string;
+  auto_oss_threshold_mb?: number;
+  modules?: AppModules;
+  doc_paths: string[];
+  updater_adapters: UpdaterAdapters;
+  asset_match_rules?: { regex: string; platform: string; arch: string }[];
+  min_supported_version: MinimumVersions;
+  beta_mode?: 'public' | 'whitelist';
+}
+
+export interface AppItem extends AppConfiguration {
+  color: string;
+  latest_version: string;
+  latest_beta: string;
+  force_update: boolean;
+  last_release_sync_at?: string | null;
+  last_assets_sync_at?: string | null;
+  last_docs_sync_at?: string | null;
+  releases: ReleaseItem[];
+}
+
+export interface StoreManifest {
+  schema_version: number;
+  id: string;
+  app_id: string;
+  scope: StoreScope;
+  category: StoreCategory;
+  name: string;
+  version: string;
+  author?: string;
+  description?: string;
+  platforms: Platform[] | null;
+  tags: string[] | null;
+  compatibility: { min_app_version?: string; max_app_version?: string };
+  preview: { icon?: string; icon_url?: string; swatches?: string[]; screenshots?: string[] };
+  artifact: { file: string; size_bytes: number; sha256: string; storage?: string };
+  payload: Record<string, unknown> | null;
+  updated_at?: string;
+}
+
+export interface StoreAssetItem {
+  id: string;
+  app_id: string;
+  scope: StoreScope;
+  category: StoreCategory;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  platforms: Platform[];
+  tags: string[];
+  min_app_version: string;
+  max_app_version: string | null;
+  icon: string;
+  icon_size_kb: number;
+  swatches: string[];
+  storage_provider: string;
+  size_label: string;
+  download_count: number;
+  status: 'active' | 'archived' | 'invalid';
+  sha256: string;
+  payload: Record<string, unknown>;
+  manifest?: StoreManifest;
+}
+
+export interface RemoteConfigItem {
+  app_id: string;
+  version: number;
+  etag: string;
+  updated_at: string;
+  data: Record<string, unknown>;
+}
+
+export interface WhitelistEntry {
+  id: number;
+  app_id: string;
+  device_id: string;
+  note: string;
+  created_at?: string;
+}
+
+export interface CrashReportInput {
+  app_version: string;
+  platform: string;
+  os_version?: string;
+  error_message: string;
+  stack_trace: string;
+}
+
+export interface CrashReportItem extends CrashReportInput {
+  id: number;
+  created_at: string;
+  app_id: string;
+}
+
+export interface DocFileRef {
+  project_id: string;
+  path: string;
+  title: string;
+  updated_at?: string;
+  snippet?: string;
+}
+
+export interface DocFileItem {
+  project_id: string;
+  path: string;
+  title: string;
+  commit_sha: string;
+  updated_at: string;
+  lines: string[];
+}
+
+export interface DocProject {
+  project_id: string;
+  name: string;
+  repo: string;
+  description: string;
+  platforms: Platform[] | null;
+  doc_count: number;
+  last_synced_at?: string | null;
+  files?: { path: string; title: string; line_count: number; updated_at: string }[];
+}
+
+export type JobType = 'release' | 'store_assets' | 'docs' | 'full';
+
+export interface SyncJobItem {
+  id: number;
+  time: string;
+  target_id: string;
+  job_type: JobType;
+  trigger_source: 'webhook' | 'cron' | 'manual' | 'config_add';
+  summary: string;
+  status: 'queued' | 'running' | 'success' | 'failed';
+  error_message?: string;
+}
+
+export interface WebhookReceipt {
+  delivery: string;
+  event: string;
+  repository: string;
+  action: string;
+  jobs: number;
+  created_at: string;
+}
+
+export interface BackupSnapshot {
+  file_name: string;
+  size_label: string;
+  target: string;
+  created_at: string;
+  status: 'ok' | 'failed' | 'upload_failed';
+}
+
+export interface DashboardData {
+  app_count: number;
+  today_downloads: number;
+  today_update_checks: number;
+  oss_provider_count: number;
+  oss_download_ratio: number;
+  doc_count: number;
+  cache_bytes: number;
+  cache_max_bytes: number;
+  recent_jobs: SyncJobItem[];
+  config_error: string;
+  github_auth_failed: boolean;
+  last_backup: BackupSnapshot | null;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface StoreFilters {
+  app_id?: string;
+  scope?: StoreScope;
+  category?: StoreCategory;
+  app_version?: string;
+  q?: string;
+}
+
+export interface ConfigYAML {
+  yaml: string;
+  valid: boolean;
+  error: string;
+}
+
+export interface ProtocolResponse {
+  status: number;
+  statusText: string;
+  headers: Headers;
+  body: string;
+}
+
+export type NavView =
+  | 'dashboard'
+  | 'apps'
+  | 'store'
+  | 'storage'
+  | 'remoteconfig'
+  | 'beta'
+  | 'docs'
+  | 'system';

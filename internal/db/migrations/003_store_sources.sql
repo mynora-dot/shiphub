@@ -1,0 +1,5 @@
+ALTER TABLE store_assets ADD COLUMN source_blob TEXT NOT NULL DEFAULT '';
+ALTER TABLE store_assets ADD COLUMN github_asset_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE store_assets ADD COLUMN icon_bytes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE store_assets ADD COLUMN manifest_blob TEXT NOT NULL DEFAULT '';
+ALTER TABLE store_assets ADD COLUMN source_manifest TEXT NOT NULL DEFAULT '';

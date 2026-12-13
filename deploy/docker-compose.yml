@@ -1,0 +1,73 @@
+services:
+  shiphub:
+    image: shiphub:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../configs/.env
+    environment: &shiphub_environment
+      SHIPHUB_ADDR: ":8080"
+      SHIPHUB_DATA_DIR: /app/data
+      SHIPHUB_CONFIG_PATH: /app/config/apps.yaml
+      SHIPHUB_DEV: "false"
+      SHIPHUB_PUBLIC_URL: https://${SHIPHUB_DOMAIN:-hub.yourdomain.com}
+      SHIPHUB_TRUSTED_PROXIES: 172.30.82.2/32
+      TZ: ${TZ:-Asia/Hong_Kong}
+    volumes:
+      - ../data:/app/data
+      # A directory mount allows apps.yaml to be replaced with atomic rename.
+      - ../configs:/app/config
+    networks:
+      - shiphub
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      shiphub:
+        condition: service_healthy
+    environment:
+      SHIPHUB_DOMAIN: ${SHIPHUB_DOMAIN:-hub.yourdomain.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      shiphub:
+        ipv4_address: 172.30.82.2
+
+  backup:
+    image: shiphub:local
+    depends_on:
+      shiphub:
+        condition: service_healthy
+    restart: unless-stopped
+    entrypoint: ["/usr/sbin/crond", "-f", "-l", "6", "-L", "/dev/stdout"]
+    healthcheck:
+      disable: true
+    env_file:
+      - ../configs/.env
+    environment: *shiphub_environment
+    volumes:
+      - ../data:/app/data
+      - ../configs:/app/config:ro
+    networks:
+      - shiphub
+    profiles:
+      - backup
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  shiphub:
+    ipam:
+      config:
+        - subnet: 172.30.82.0/28

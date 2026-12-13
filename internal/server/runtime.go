@@ -1,0 +1,256 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"shiphub/internal/adminauth"
+	"shiphub/internal/api"
+	"shiphub/internal/backup"
+	"shiphub/internal/config"
+	"shiphub/internal/crash"
+	"shiphub/internal/db"
+	"shiphub/internal/docs"
+	"shiphub/internal/github"
+	"shiphub/internal/mcp"
+	"shiphub/internal/remoteconfig"
+	"shiphub/internal/scheduler"
+	"shiphub/internal/storage"
+	"shiphub/internal/store"
+	"shiphub/internal/token"
+	"shiphub/internal/update"
+)
+
+type Runtime struct {
+	Config  *config.Manager
+	DB      *db.DB
+	Handler http.Handler
+	api     *api.Server
+	jobs    *scheduler.Scheduler
+	updates *update.Service
+	docs    *docs.Service
+	store   *store.Service
+	metrics *db.Metrics
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	log     *slog.Logger
+}
+
+func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.Client) (*Runtime, error) {
+	ctx, cancel := context.WithCancel(parent)
+	if log == nil {
+		log = slog.Default()
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			cancel()
+		}
+	}()
+	if err := config.InitFile(env.ConfigPath, env.LocalCacheMaxMB); err != nil {
+		return nil, err
+	}
+	stores, err := storage.NewManager(env.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	database, err := db.Open(ctx, filepath.Join(env.DataDir, "shiphub.db"))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !ready {
+			database.Close()
+		}
+	}()
+	if err := adminauth.Bootstrap(ctx, database, env); err != nil {
+		return nil, err
+	}
+	env.AdminPassword = ""
+	jobs := scheduler.New(database, log)
+	r := &Runtime{DB: database, jobs: jobs, log: log, cancel: cancel, metrics: db.NewMetrics(database)}
+	cfg, err := config.Open(env.ConfigPath, env.LocalCacheMaxMB, func(candidate *config.Config) error {
+		if err := stores.Prepare(candidate); err != nil {
+			return err
+		}
+		applyCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		return database.ReconcileApps(applyCtx, candidate)
+	}, func(previous, current *config.Config) { r.configChanged(ctx, previous, current) })
+	if err != nil {
+		return nil, err
+	}
+	r.Config = cfg
+	r.updates = &update.Service{DB: database, Config: cfg.Get, Storage: stores, GitHub: gh,
+		Signer: token.New(env.HMACSecret, nil), Metrics: r.metrics, PublicURL: env.PublicURL, Context: ctx,
+		Retry: func(id string) { r.enqueue(ctx, api.Tasks(cfg.Get(), id, "release", "cron")) }}
+	r.docs = &docs.Service{DB: database, Config: cfg.Get, GitHub: gh}
+	r.store = &store.Service{DB: database, Config: cfg.Get, GitHub: gh, Storage: stores, PublicURL: env.PublicURL, Link: r.updates.Link}
+	r.updates.StoreDownload = r.store.Download
+	mcpServer := &mcp.Server{Docs: r.docs, Token: func() string { return env.MCPToken }, PublicURL: env.PublicURL, Dev: env.Dev, Context: ctx}
+	backupService := &backup.Service{
+		Directory: filepath.Join(env.DataDir, "backups"), Passphrase: env.BackupPassphrase, Remote: env.BackupProvider,
+		Config: cfg.Get, YAML: cfg.YAML, Storage: stores,
+		Snapshot: func(ctx context.Context, file string) error { return db.CopySnapshot(ctx, database.Read, file) },
+	}
+	r.api = &api.Server{
+		Options: api.Options{Dev: env.Dev, TrustedProxies: env.TrustedProxies, Logger: log, Health: r.health},
+		Env:     env, Config: cfg, DB: database, Storage: stores, Updates: r.updates, Docs: r.docs, Store: r.store,
+		MCP: mcpServer, Jobs: jobs, Metrics: r.metrics, Crashes: crash.Service{DB: database},
+		RemoteConfig: remoteconfig.Service{DB: database},
+		Backup:       backupService,
+	}
+	handler, err := r.api.Router()
+	if err != nil {
+		return nil, err
+	}
+	r.Handler = handler
+	jobs.Run = r.sync
+	if err := cfg.Watch(ctx, func(err error) { log.Error("apps.yaml reload failed", "error", err) }); err != nil {
+		return nil, err
+	}
+	if err := jobs.Start(ctx, 3); err != nil {
+		return nil, err
+	}
+	if env.SyncInterval <= 0 {
+		env.SyncInterval = 30 * time.Minute
+	}
+	r.enqueue(ctx, api.Tasks(cfg.Get(), "all", "full", "cron"))
+	if err := r.api.Crashes.Prune(ctx); err != nil {
+		log.Error("crash retention cleanup failed", "error", err)
+	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		r.maintenance(ctx, env.SyncInterval)
+	}()
+	ready = true
+	return r, nil
+}
+
+func (r *Runtime) Close() error {
+	r.cancel()
+	r.wg.Wait()
+	r.jobs.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return errors.Join(r.metrics.Flush(ctx), r.DB.Close())
+}
+
+func (r *Runtime) health(request *http.Request) error {
+	// Invalid edits are reported in Admin while the last valid snapshot stays live.
+	if r.Config.Get() == nil {
+		return errors.New("configuration not loaded")
+	}
+	return r.DB.Health(request.Context())
+}
+
+func (r *Runtime) enqueue(parent context.Context, tasks []scheduler.Task) {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	if _, err := r.jobs.Enqueue(ctx, tasks, nil); err != nil && parent.Err() == nil {
+		r.log.Error("enqueue synchronization failed", "error", err)
+	}
+}
+
+func (r *Runtime) configChanged(ctx context.Context, before, after *config.Config) {
+	var tasks []scheduler.Task
+	policyChanged := before.StoragePolicy != after.StoragePolicy || !reflect.DeepEqual(before.StorageProviders, after.StorageProviders)
+	for _, app := range after.Apps {
+		old, exists := before.App(app.ID)
+		if app.Active() && (!exists || !old.Active() || policyChanged || old.Repo != app.Repo ||
+			old.Branch != app.Branch || old.Private != app.Private || old.AssetsBranch != app.AssetsBranch ||
+			old.AssetsRepo != app.AssetsRepo || old.Storage != app.Storage || !reflect.DeepEqual(old.AutoOSSThresholdMB, app.AutoOSSThresholdMB) ||
+			*old.Modules != *app.Modules || old.UpdaterAdapters != app.UpdaterAdapters || !reflect.DeepEqual(old.DocPaths, app.DocPaths) ||
+			!reflect.DeepEqual(old.Platforms, app.Platforms) || !reflect.DeepEqual(old.AssetMatchRules, app.AssetMatchRules)) {
+			tasks = append(tasks, scheduler.Task{Target: app.ID, Kind: "full", Trigger: "config_add"})
+		}
+	}
+	if after.GlobalDocs.Enabled && !reflect.DeepEqual(before.GlobalDocs, after.GlobalDocs) {
+		tasks = append(tasks, scheduler.Task{Target: "global", Kind: "docs", Trigger: "config_add"})
+	}
+	if after.SharedAssetsRepo.Enabled && (policyChanged || !reflect.DeepEqual(before.SharedAssetsRepo, after.SharedAssetsRepo)) {
+		tasks = append(tasks, scheduler.Task{Target: "shared_assets", Kind: "store_assets", Trigger: "config_add"})
+	}
+	r.enqueue(ctx, tasks)
+}
+
+func (r *Runtime) maintenance(ctx context.Context, interval time.Duration) {
+	poll, purge, flush := time.NewTicker(interval), time.NewTicker(time.Hour), time.NewTicker(10*time.Second)
+	defer poll.Stop()
+	defer purge.Stop()
+	defer flush.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-poll.C:
+			r.enqueue(ctx, api.Tasks(r.Config.Get(), "all", "full", "cron"))
+		case <-purge.C:
+			if err := r.api.CleanupCache(ctx); err != nil && ctx.Err() == nil {
+				r.log.Error("cache eviction failed", "error", err)
+			}
+			if err := r.api.Crashes.Prune(ctx); err != nil && ctx.Err() == nil {
+				r.log.Error("crash retention cleanup failed", "error", err)
+			}
+		case <-flush.C:
+			if err := r.metrics.Flush(ctx); err != nil && ctx.Err() == nil {
+				r.log.Error("metrics flush failed", "error", err)
+			}
+		}
+	}
+}
+
+func (r *Runtime) sync(ctx context.Context, task scheduler.Task) (string, error) {
+	cfg := r.Config.Get()
+	matches := func(repo string) bool { return task.Repo == "" || strings.EqualFold(repo, task.Repo) }
+	if task.Target == "global" {
+		if cfg.GlobalDocs.Enabled && matches(cfg.GlobalDocs.Repo) {
+			return r.docs.Sync(ctx, task.Target, cfg.GlobalDocs)
+		}
+		return "global docs disabled or source changed", nil
+	}
+	if task.Target == "shared_assets" {
+		source := cfg.SharedAssetsRepo
+		if source.Enabled && matches(source.Repo) {
+			return r.store.Sync(ctx, cfg, "shared", source, config.App{})
+		}
+		return "shared asset registry disabled or source changed", nil
+	}
+	app, ok := cfg.App(task.Target)
+	if !ok || !app.Active() {
+		return "app disabled or removed", nil
+	}
+	var summaries []string
+	var result error
+	add := func(summary string, e error) {
+		if summary != "" {
+			summaries = append(summaries, summary)
+		}
+		result = errors.Join(result, e)
+	}
+	if (task.Kind == "full" || task.Kind == "release") && app.Modules.Updates && matches(app.Repo) {
+		add(r.updates.Sync(ctx, cfg, app, task.ReleaseID, task.Action))
+	}
+	if (task.Kind == "full" || task.Kind == "docs") && app.Modules.Docs && matches(app.Repo) {
+		summary, err := r.docs.Sync(ctx, app.ID, app.MainRepo())
+		add(summary, err)
+		if err == nil {
+			_, err := r.DB.Write.ExecContext(ctx, `UPDATE apps SET last_docs_sync_at=CURRENT_TIMESTAMP WHERE id=? AND repo=? COLLATE NOCASE`, app.ID, app.Repo)
+			result = errors.Join(result, err)
+		}
+	}
+	if (task.Kind == "full" || task.Kind == "store_assets") && app.Modules.Store && app.AssetsRepo != "" && matches(app.AssetsRepo) {
+		add(r.store.Sync(ctx, cfg, app.ID, config.Repository{
+			Enabled: true, Repo: app.AssetsRepo, Branch: app.AssetsBranch, Private: app.Private,
+		}, app))
+	}
+	return scheduler.Summaries(summaries), result
+}

@@ -1,0 +1,132 @@
+import { useState } from 'react';
+import { Plus, Trash2, Zap } from 'lucide-react';
+import { Pill } from '../components/ui';
+import { formatBytes } from '../lib/utils';
+import type { AppItem, LocalCacheFile, StoragePolicy, StorageProviderItem } from '../types/shiphub';
+
+const MiB = 1024 * 1024;
+
+export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, busy, testingId, onUpdatePolicy,
+  onAddProvider, onEditProvider, onTestProvider, onRemoveCacheFile, onPurgeColdCache }: {
+  apps: AppItem[];
+  policy: StoragePolicy;
+  providers: StorageProviderItem[];
+  cacheFiles: LocalCacheFile[];
+  cacheBytes: number;
+  busy: boolean;
+  testingId: string | null;
+  onUpdatePolicy: (patch: Partial<StoragePolicy>) => Promise<boolean>;
+  onAddProvider: () => void;
+  onEditProvider: (p: StorageProviderItem) => void;
+  onTestProvider: (id: string) => void;
+  onRemoveCacheFile: (key: string) => void;
+  onPurgeColdCache: () => void;
+}) {
+  const [thresholdInput, setThresholdInput] = useState<string>();
+  const [cacheLimitInput, setCacheLimitInput] = useState<string>();
+  const [fallbackInput, setFallbackInput] = useState<string>();
+  const [simAppId, setSimAppId] = useState('');
+  const [simSize, setSimSize] = useState(45);
+  const fallback = fallbackInput ?? policy.default_large_storage;
+  const dirty = thresholdInput !== undefined || cacheLimitInput !== undefined || fallbackInput !== undefined;
+  const simApp = apps.find((app) => app.id === simAppId) ?? apps[0];
+  const threshold = simApp?.auto_oss_threshold_mb ?? Number(thresholdInput ?? policy.auto_oss_threshold_mb);
+  const routedToOSS = simApp?.storage === 'local' && threshold > 0 && simSize > threshold && !!fallback;
+  const resolved = routedToOSS ? fallback : simApp?.storage;
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        <form className="sh-card flex flex-col gap-3" onSubmit={async (event) => {
+          event.preventDefault();
+          const patch: Partial<StoragePolicy> = {};
+          if (thresholdInput !== undefined) patch.auto_oss_threshold_mb = Number(thresholdInput);
+          if (cacheLimitInput !== undefined) patch.local_cache_max_mb = Number(cacheLimitInput);
+          if (fallbackInput !== undefined) patch.default_large_storage = fallbackInput;
+          if (await onUpdatePolicy(patch)) {
+            setThresholdInput(undefined);
+            setCacheLimitInput(undefined);
+            setFallbackInput(undefined);
+          }
+        }}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-semibold text-sm">全局双层分流策略</div>
+            <button type="button" className="sh-btn sh-btn-sm" onClick={onAddProvider}><Plus size={13} /> 新增 OSS 驱动</button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <label className="flex flex-col gap-1.5">大包阈值 (MB)
+              <input className="sh-input font-mono" type="number" min={0} required value={thresholdInput ?? policy.auto_oss_threshold_mb}
+                onChange={(e) => setThresholdInput(e.target.value)} />
+            </label>
+            <label className="flex flex-col gap-1.5">默认大包兜底驱动
+              <select className="sh-select" value={fallback} onChange={(e) => setFallbackInput(e.target.value)}>
+                <option value="">不启用 OSS 兜底</option>
+                {providers.filter((p) => p.type !== 'local' && p.enabled).map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5">本地缓存上限 (MB)
+              <input className="sh-input font-mono" type="number" min={1} required value={cacheLimitInput ?? policy.local_cache_max_mb}
+                onChange={(e) => setCacheLimitInput(e.target.value)} />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span style={{ color: 'var(--text-muted)' }}>已用 {formatBytes(cacheBytes)} / {formatBytes(policy.local_cache_max_mb * MiB)}</span>
+            <button className="sh-btn sh-btn-primary sh-btn-sm" disabled={busy || !dirty}>保存存储策略</button>
+          </div>
+        </form>
+        <div className="sh-card flex flex-col gap-3">
+          <div className="font-semibold text-sm">分流规则预览</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <label className="flex flex-col gap-1.5">目标应用
+              <select className="sh-select" value={simApp?.id ?? ''} disabled={!simApp} onChange={(e) => setSimAppId(e.target.value)}>
+                {!simApp && <option value="">暂无应用</option>}
+                {apps.map((app) => <option key={app.id} value={app.id}>{app.id}（{app.storage}）</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5">模拟产物大小 (MB)
+              <input type="number" className="sh-input font-mono" min={0} value={simSize} onChange={(e) => setSimSize(Number(e.target.value))} />
+            </label>
+          </div>
+          {resolved && <div className="text-xs flex items-center gap-2 flex-wrap"><Pill tone="cyan" mono>{resolved}</Pill>
+            {routedToOSS ? `命中大包兜底（阈值 ${threshold} MB）` : '使用应用绑定或默认本地存储'}
+          </div>}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        {providers.map((p) => (
+          <div key={p.id} className="sh-card flex flex-col gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div><div className="font-semibold text-sm">{p.name}</div><div className="font-mono text-xs">{p.id} · {p.type}</div></div>
+              <Pill tone={!p.enabled ? 'muted' : testingId === p.id ? 'amber' : p.probe_error ? 'red' : p.latency_ms === undefined ? 'muted' : 'green'} mono>
+                {!p.enabled ? '停用' : testingId === p.id ? '测试中…' : p.probe_error ? '探针失败' : p.latency_ms === undefined ? '未测速' : `${p.latency_ms} ms`}
+              </Pill>
+            </div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+              <dt>Bucket</dt><dd className="font-mono break-all">{p.bucket || '—'}</dd>
+              <dt>服务端点</dt><dd className="font-mono break-all">{p.endpoint || '—'}</dd>
+              <dt>加速域名</dt><dd className="font-mono break-all">{p.domain || '—'}</dd>
+              <dt>凭证前缀</dt><dd className="font-mono break-all">{p.secret_ref || '—'}</dd>
+              <dt>签名 TTL</dt><dd className="font-mono">{p.sign_ttl || '—'}</dd>
+            </dl>
+            {p.probe_error && <p className="text-xs break-words" style={{ color: 'var(--red)' }}>{p.probe_error}</p>}
+            <div className="flex items-center gap-2 mt-auto">
+              <button className="sh-btn sh-btn-sm flex-1" disabled={!p.enabled || testingId !== null} onClick={() => onTestProvider(p.id)}><Zap size={12} /> 探针测速</button>
+              <button className="sh-btn sh-btn-sm" onClick={() => onEditProvider(p)}>编辑</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="sh-card">
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+          <div className="font-semibold text-sm">本地磁盘缓存（按最后访问排序）</div>
+          <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={busy} onClick={onPurgeColdCache}><Trash2 size={12} /> 清理冷缓存</button>
+        </div>
+        {cacheFiles.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>本地缓存为空</p>}
+        {cacheFiles.map((file) => <div key={file.key} className="border-b py-2 flex items-center gap-2 flex-wrap text-xs" style={{ borderColor: 'var(--border)' }}>
+          <span className="flex-1 font-mono break-all">{file.key}</span><span>{formatBytes(Math.round(file.size_mb * MiB))}</span><span>{file.last_access}</span>
+          {file.protected || file.kind === 'icon' ? <Pill>保留</Pill> : <button className="sh-btn sh-btn-sm" disabled={busy} onClick={() => onRemoveCacheFile(file.key)}>清理</button>}
+        </div>)}
+      </div>
+    </div>
+  );
+}

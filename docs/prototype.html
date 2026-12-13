@@ -1,0 +1,1919 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ShipHub — 个人应用分发与研发中台 · 完整交互原型图 v2.0</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --bg-elevated: #11141c;
+    --bg-card: #161a24;
+    --bg-hover: #1d2230;
+    --bg-input: #0e1118;
+    --border: #242a3a;
+    --border-strong: #353e56;
+    --text: #e6eaf2;
+    --text-muted: #8b95ad;
+    --text-dim: #5d6780;
+    --accent: #6366f1;
+    --accent-soft: rgba(99, 102, 241, 0.14);
+    --accent-hover: #7c7ff6;
+    --cyan: #06b6d4;
+    --cyan-soft: rgba(6, 182, 212, 0.14);
+    --green: #10b981;
+    --green-soft: rgba(16, 185, 129, 0.14);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.14);
+    --red: #ef4444;
+    --red-soft: rgba(239, 68, 68, 0.14);
+    --purple: #a855f7;
+    --purple-soft: rgba(168, 85, 247, 0.14);
+    --radius: 10px;
+    --shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  [data-theme="light"] {
+    --bg: #f4f6fa;
+    --bg-elevated: #ffffff;
+    --bg-card: #ffffff;
+    --bg-hover: #f1f4f9;
+    --bg-input: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-dim: #94a3b8;
+    --accent: #4f46e5;
+    --accent-soft: rgba(79, 70, 229, 0.1);
+    --accent-hover: #4338ca;
+    --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: var(--sans); background: var(--bg); color: var(--text); font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+
+  /* Layout */
+  .app-shell { display: grid; grid-template-columns: 248px 1fr; height: 100vh; overflow: hidden; }
+  .sidebar { background: var(--bg-elevated); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 12px; gap: 14px; overflow-y: auto; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px; }
+  .brand-logo { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg, #6366f1, #06b6d4); display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; flex-shrink: 0; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35); }
+  .brand-title { font-weight: 700; font-size: 15px; }
+  .brand-sub { font-size: 11px; color: var(--text-muted); }
+
+  .nav-group-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-dim); padding: 0 10px; margin-bottom: 4px; }
+  .nav-list { display: flex; flex-direction: column; gap: 2px; }
+  .nav-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 8px; cursor: pointer; color: var(--text-muted); font-weight: 500; transition: all 0.14s; border: 1px solid transparent; background: transparent; width: 100%; text-align: left; font-size: 13px; }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text); }
+  .nav-item.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(99, 102, 241, 0.28); }
+  .nav-item .badge { margin-left: auto; font-size: 10.5px; padding: 1px 6px; border-radius: 99px; background: var(--bg-hover); color: var(--text-muted); font-family: var(--mono); }
+  .nav-item.active .badge { background: rgba(99, 102, 241, 0.22); color: var(--accent); }
+
+  .sidebar-footer { margin-top: auto; border-top: 1px solid var(--border); padding-top: 10px; }
+  .node-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 11.5px; display: flex; flex-direction: column; gap: 4px; }
+  .node-row { display: flex; align-items: center; justify-content: space-between; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .dot.green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.amber { background: var(--amber); }
+  .dot.red { background: var(--red); }
+
+  /* Main */
+  .main { display: flex; flex-direction: column; overflow: hidden; }
+  .topbar { height: 56px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); display: flex; align-items: center; justify-content: space-between; padding: 0 22px; flex-shrink: 0; gap: 12px; }
+  .topbar-left { display: flex; align-items: center; gap: 10px; }
+  .page-title { font-size: 15.5px; font-weight: 650; }
+  .env-pill { font-size: 11px; font-family: var(--mono); padding: 2px 8px; border-radius: 99px; background: var(--green-soft); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.28); display: inline-flex; align-items: center; gap: 5px; }
+  .topbar-actions { display: flex; align-items: center; gap: 8px; }
+
+  .content { flex: 1; overflow-y: auto; padding: 20px 22px; }
+  .view { display: none; animation: fadeIn 0.16s ease; }
+  .view.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Components */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px; border-radius: 7px; font-weight: 500; font-size: 12.5px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-card); color: var(--text); transition: all 0.14s; white-space: nowrap; }
+  .btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-sm { padding: 4px 9px; font-size: 12px; }
+  .btn-ghost { background: transparent; border-color: transparent; }
+  .btn-ghost:hover { background: var(--bg-hover); }
+  .btn-danger { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.3); color: var(--red); }
+  .btn-danger:hover { background: rgba(239, 68, 68, 0.22); }
+
+  .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+  .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 10px; flex-wrap: wrap; }
+  .card-title { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .card-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .grid-main-side { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; }
+
+  .kpi-label { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; justify-content: space-between; }
+  .kpi-value { font-size: 24px; font-weight: 700; margin: 6px 0 3px; font-family: var(--mono); letter-spacing: -0.02em; }
+  .kpi-meta { font-size: 11.5px; color: var(--text-muted); }
+
+  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; font-size: 11px; font-weight: 500; border: 1px solid transparent; white-space: nowrap; }
+  .pill-accent { background: var(--accent-soft); color: var(--accent); border-color: rgba(99, 102, 241, 0.25); }
+  .pill-cyan { background: var(--cyan-soft); color: var(--cyan); border-color: rgba(6, 182, 212, 0.25); }
+  .pill-green { background: var(--green-soft); color: var(--green); border-color: rgba(16, 185, 129, 0.25); }
+  .pill-amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(245, 158, 11, 0.25); }
+  .pill-purple { background: var(--purple-soft); color: var(--purple); border-color: rgba(168, 85, 247, 0.25); }
+  .pill-red { background: var(--red-soft); color: var(--red); border-color: rgba(239, 68, 68, 0.25); }
+  .pill-muted { background: var(--bg-hover); color: var(--text-muted); border-color: var(--border); }
+
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--text-muted); }
+  .mb-14 { margin-bottom: 14px; }
+  .mt-14 { margin-top: 14px; }
+  .flex { display: flex; align-items: center; }
+  .between { justify-content: space-between; }
+  .gap-6 { gap: 6px; }
+  .gap-8 { gap: 8px; }
+  .gap-12 { gap: 12px; }
+  .wrap { flex-wrap: wrap; }
+
+  /* Progress / Bars */
+  .progress-track { height: 7px; border-radius: 99px; background: var(--bg-hover); overflow: hidden; margin-top: 8px; }
+  .progress-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--cyan)); transition: width 0.25s; }
+  .stacked-bar { display: flex; height: 11px; border-radius: 99px; overflow: hidden; background: var(--bg-hover); gap: 2px; margin: 12px 0; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); font-weight: 600; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--bg-hover); }
+
+  /* Inputs & Tabs */
+  .input, .select, .textarea { background: var(--bg-input); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 12.5px; color: var(--text); outline: none; transition: border-color 0.15s; }
+  .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
+  .textarea { width: 100%; resize: vertical; font-family: var(--mono); line-height: 1.55; }
+  .tabs { display: inline-flex; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 2px; }
+  .tab { padding: 5px 11px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer; color: var(--text-muted); border: none; background: transparent; }
+  .tab.active { background: var(--bg-card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.28); }
+
+  /* Cards */
+  .app-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: border-color 0.15s; }
+  .app-card:hover { border-color: var(--border-strong); }
+  .app-card.disabled { opacity: 0.58; border-style: dashed; }
+  .icon-box { width: 40px; height: 40px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid var(--border); font-size: 19px; }
+
+  .store-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px; display: flex; flex-direction: column; gap: 10px; cursor: pointer; transition: all 0.14s; }
+  .store-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .swatch { width: 15px; height: 15px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); display: inline-block; }
+
+  pre.code-block { background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; overflow-x: auto; color: #c9d4f0; white-space: pre; }
+  [data-theme="light"] pre.code-block { color: #1e293b; }
+
+  /* Docs */
+  .docs-layout { display: grid; grid-template-columns: 270px 1fr; gap: 14px; min-height: 490px; }
+  .doc-tree { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .doc-file-btn { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; background: transparent; text-align: left; width: 100%; }
+  .doc-file-btn:hover { background: var(--bg-hover); }
+  .doc-file-btn.active { background: var(--accent-soft); border-color: rgba(99, 102, 241, 0.3); }
+  .doc-reader { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 22px; }
+  .md-body h1 { font-size: 19px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .md-body h2 { font-size: 14.5px; margin: 14px 0 6px; color: var(--accent); }
+  .md-body p, .md-body li { color: var(--text-muted); margin-bottom: 8px; }
+  .md-body ul { padding-left: 18px; }
+  .md-body code { font-family: var(--mono); background: var(--bg-hover); padding: 1px 5px; border-radius: 4px; font-size: 11.5px; color: var(--text); }
+  mark { background: rgba(245, 158, 11, 0.35); color: var(--text); border-radius: 3px; padding: 0 2px; }
+
+  /* Drawer */
+  .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(3px); z-index: 100; display: none; justify-content: flex-end; }
+  .overlay.open { display: flex; }
+  .drawer { width: 640px; max-width: 95vw; background: var(--bg-elevated); border-left: 1px solid var(--border); height: 100%; display: flex; flex-direction: column; box-shadow: var(--shadow); animation: slideIn 0.18s ease; }
+  @keyframes slideIn { from { transform: translateX(36px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+  .drawer-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .drawer-body { padding: 18px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+  .drawer-footer { padding: 12px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+
+  .form-group { display: flex; flex-direction: column; gap: 5px; }
+  .form-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .check-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-input); cursor: pointer; font-size: 12px; user-select: none; }
+  .check-chip input { accent-color: var(--accent); }
+
+  /* Switch */
+  .switch { position: relative; display: inline-block; width: 34px; height: 19px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; cursor: pointer; inset: 0; background: var(--border-strong); border-radius: 99px; transition: 0.2s; }
+  .slider:before { position: absolute; content: ""; height: 13px; width: 13px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.2s; }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(15px); }
+
+  /* Auth Lock Modal */
+  .lock-screen { position: fixed; inset: 0; background: rgba(10, 12, 16, 0.92); backdrop-filter: blur(8px); z-index: 300; display: none; align-items: center; justify-content: center; }
+  .lock-screen.open { display: flex; }
+  .lock-box { width: 380px; background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 14px; padding: 26px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 14px; }
+
+  /* Toast */
+  .toast-stack { position: fixed; bottom: 18px; right: 18px; z-index: 250; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+  .toast { background: var(--bg-card); border: 1px solid var(--border-strong); border-left: 3px solid var(--green); padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow); font-size: 12.5px; display: flex; align-items: center; gap: 8px; animation: fadeIn 0.18s ease; }
+
+  .sim-box { padding: 12px 14px; border-radius: 8px; background: var(--bg-input); border: 1px dashed var(--border-strong); }
+
+  @media (max-width: 1120px) {
+    .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: repeat(2, 1fr); }
+    .grid-main-side, .docs-layout { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 780px) {
+    .app-shell { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- ==================== SIDEBAR ==================== -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">S</div>
+      <div>
+        <div class="brand-title">ShipHub</div>
+        <div class="brand-sub">应用分发与研发中台 v2.0</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="nav-group-label">核心分发面</div>
+      <div class="nav-list">
+        <button class="nav-item active" data-view="dashboard">📊 概览仪表盘</button>
+        <button class="nav-item" data-view="apps">📦 应用与更新中心 <span class="badge" id="nav-apps-count">4</span></button>
+        <button class="nav-item" data-view="store">🛍️ 通用资源商店 <span class="badge" id="nav-store-count">6</span></button>
+        <button class="nav-item" data-view="storage">☁️ 多驱动 OSS &amp; 缓存 <span class="badge" id="nav-oss-count">3</span></button>
+      </div>
+    </div>
+
+    <div>
+      <div class="nav-group-label">治理与演进能力</div>
+      <div class="nav-list">
+        <button class="nav-item" data-view="remoteconfig">🎛️ 远程配置 (ETag)</button>
+        <button class="nav-item" data-view="beta">🧪 灰度白名单 &amp; 崩溃 <span class="badge" id="nav-crash-count">3</span></button>
+      </div>
+    </div>
+
+    <div>
+      <div class="nav-group-label">研发与运维</div>
+      <div class="nav-list">
+        <button class="nav-item" data-view="docs">🤖 AI 文档 &amp; MCP <span class="badge">FTS5</span></button>
+        <button class="nav-item" data-view="system">⚙️ 配置 / Webhook / 备份</button>
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="node-card">
+        <div class="node-row">
+          <span><span class="dot green"></span>HK-Node 运行中</span>
+          <span class="mono muted">/healthz 200</span>
+        </div>
+        <div class="node-row muted">
+          <span>SQLite WAL · RSS</span>
+          <span class="mono">31.4 MB</span>
+        </div>
+        <div class="node-row muted">
+          <span>安全边界</span>
+          <span class="mono" style="color:var(--cyan)">Tailscale + Key</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== MAIN ==================== -->
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 class="page-title" id="topbar-title">概览仪表盘</h1>
+        <span class="env-pill"><span class="dot green" style="margin:0"></span>apps.yaml 热重载就绪</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-sm" onclick="openUpdateSimDrawer()" title="模拟客户端调用 /updates/latest">🔍 更新接口联调</button>
+        <button class="btn btn-sm" onclick="toggleTheme()">🌗 主题</button>
+        <button class="btn btn-sm" onclick="openLockScreen()" title="体验管理端 Admin Key 登录态">🔒 锁屏</button>
+        <button class="btn btn-primary btn-sm" onclick="openAppFormDrawer()">+ 新增应用</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- ==================== 1. DASHBOARD ==================== -->
+      <section class="view active" id="view-dashboard">
+        <div class="grid-4 mb-14">
+          <div class="card">
+            <div class="kpi-label">托管应用总数 <span class="pill pill-accent">多项目隔离</span></div>
+            <div class="kpi-value" id="kpi-apps">4</div>
+            <div class="kpi-meta" id="kpi-apps-meta">3 私有仓 · 1 公有仓 · 全部健康</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">今日更新 / 商店下载 <span class="pill pill-green">92% OSS 302</span></div>
+            <div class="kpi-value">1,284</div>
+            <div class="kpi-meta">HK 出口流量节省 <strong class="mono" style="color:var(--green)">18.6 GB</strong></div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">HK 本地缓存水位 <span class="pill pill-cyan">LRU 自动淘汰</span></div>
+            <div class="kpi-value" id="kpi-cache">1.42 <span style="font-size:13px" class="muted">/ 5 GB</span></div>
+            <div class="progress-track"><div class="progress-fill" id="kpi-cache-bar" style="width: 28%"></div></div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">AI 文档 &amp; 远程 MCP <span class="pill pill-purple">FTS5 Trigram</span></div>
+            <div class="kpi-value" id="kpi-docs">68</div>
+            <div class="kpi-meta">5 仓库已索引 · 今日 AI 读取 142 次</div>
+          </div>
+        </div>
+
+        <div class="grid-main-side mb-14">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">多驱动 OSS 分流与带宽保护（近 7 天）</div>
+                <div class="card-sub">体积 &gt; <span class="mono" id="dash-threshold">20 MB</span> 的安装包自动分流至大包默认驱动，HK 节点零出站消耗</div>
+              </div>
+              <button class="btn btn-sm" onclick="switchView('storage')">管理存储策略</button>
+            </div>
+            <div class="stacked-bar">
+              <div style="width:48%;background:#6366f1" title="阿里云 OSS 48%"></div>
+              <div style="width:44%;background:#06b6d4" title="Cloudflare R2 44%"></div>
+              <div style="width:8%;background:#10b981" title="HK 本地缓存 8%"></div>
+            </div>
+            <div class="grid-3">
+              <div style="padding:10px;border-radius:8px;background:var(--bg-input);border:1px solid var(--border)">
+                <div class="flex gap-6"><span class="dot" style="background:#6366f1;margin:0"></span><strong>阿里云 OSS</strong></div>
+                <div class="mono" style="font-size:16px;font-weight:700;margin-top:4px">48% · 41.2 GB</div>
+                <div class="muted" style="font-size:11px">music-hub 国内高速直链</div>
+              </div>
+              <div style="padding:10px;border-radius:8px;background:var(--bg-input);border:1px solid var(--border)">
+                <div class="flex gap-6"><span class="dot" style="background:#06b6d4;margin:0"></span><strong>Cloudflare R2</strong></div>
+                <div class="mono" style="font-size:16px;font-weight:700;margin-top:4px">44% · 38.4 GB</div>
+                <div class="muted" style="font-size:11px">无痕浏览器大包 &amp; 阈值兜底</div>
+              </div>
+              <div style="padding:10px;border-radius:8px;background:var(--bg-input);border:1px solid var(--border)">
+                <div class="flex gap-6"><span class="dot" style="background:#10b981;margin:0"></span><strong>HK 本地缓存</strong></div>
+                <div class="mono" style="font-size:16px;font-weight:700;margin-top:4px">8% · 6.8 GB</div>
+                <div class="muted" style="font-size:11px">轻量包 SendFile &amp; WebP 图标</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">快捷运维与联调工具</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button class="btn between" style="width:100%;padding:9px 12px" onclick="openAppFormDrawer()">
+                <span>➕ 可视化接入新应用并热重载 <code class="mono muted">apps.yaml</code></span><span class="muted">→</span>
+              </button>
+              <button class="btn between" style="width:100%;padding:9px 12px" onclick="openUpdateSimDrawer()">
+                <span>🔍 模拟客户端调用更新检查 &amp; 桌面框架适配</span><span class="muted">→</span>
+              </button>
+              <button class="btn between" style="width:100%;padding:9px 12px" onclick="switchView('remoteconfig')">
+                <span>🎛️ 编辑远程配置并测试 ETag / 304 零流量</span><span class="muted">→</span>
+              </button>
+              <button class="btn between" style="width:100%;padding:9px 12px" onclick="runSqliteBackup()">
+                <span>💾 立即执行 SQLite WAL 在线加密热备</span><span class="pill pill-green">14 天留存</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">最近同步任务流（Webhook / 30m 定时巡检 / 手动）</div>
+            <div class="flex gap-8">
+              <button class="btn btn-sm" onclick="triggerGlobalSync()">↻ 全量同步</button>
+              <button class="btn btn-sm" onclick="switchView('system')">全部日志</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>时间</th><th>目标项目</th><th>任务类型</th><th>触发源</th><th>执行摘要</th><th>状态</th></tr></thead>
+              <tbody id="dashboard-jobs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 2. APPS & UPDATES ==================== -->
+      <section class="view" id="view-apps">
+        <div class="flex between wrap gap-8 mb-14">
+          <div class="flex gap-8 wrap">
+            <input class="input" id="app-search" placeholder="搜索 app_id / 名称 / 仓库..." oninput="renderApps()" style="width:230px" />
+            <select class="select" id="app-storage-filter" onchange="renderApps()">
+              <option value="all">全部存储驱动</option>
+              <option value="local">local</option>
+              <option value="aliyun-oss">aliyun-oss</option>
+              <option value="r2">r2</option>
+            </select>
+          </div>
+          <div class="flex gap-8">
+            <button class="btn btn-sm" onclick="openParserTestDrawer()">🧩 文件名平台/架构解析测试</button>
+            <button class="btn btn-sm" onclick="openUpdateSimDrawer()">🔍 更新接口 &amp; 框架适配联调</button>
+            <button class="btn btn-primary btn-sm" onclick="openAppFormDrawer()">+ 新增托管应用</button>
+          </div>
+        </div>
+        <div class="grid-2" id="apps-grid"></div>
+      </section>
+
+      <!-- ==================== 3. ASSET STORE ==================== -->
+      <section class="view" id="view-store">
+        <div class="card mb-14">
+          <div class="flex between wrap gap-8 mb-14">
+            <div class="tabs" id="scope-tabs">
+              <button class="tab active" data-scope="all">全部资源</button>
+              <button class="tab" data-scope="app_exclusive">应用独有 (app_exclusive)</button>
+              <button class="tab" data-scope="shared">跨应用共享 (shared)</button>
+            </div>
+            <div class="flex gap-8">
+              <button class="btn btn-sm" onclick="openStorePublishDrawer()">+ 模拟 GitOps 发布/校验资源</button>
+              <button class="btn btn-sm" onclick="rebuildStoreIndex()">↻ 重建商店索引</button>
+            </div>
+          </div>
+          <div class="flex wrap gap-8" style="padding-top:10px;border-top:1px solid var(--border)">
+            <select class="select" id="store-app-filter" onchange="renderStore()">
+              <option value="all">全部所属应用</option>
+              <option value="music-hub">聚合音乐管理 (music-hub)</option>
+              <option value="ktv-app">KTV 项目 (ktv-app)</option>
+              <option value="incognito-browser">无痕浏览器 (incognito-browser)</option>
+              <option value="*">跨应用共享 (*)</option>
+            </select>
+            <select class="select" id="store-cat-filter" onchange="renderStore()">
+              <option value="all">全部分类</option>
+              <option value="theme">主题 (theme)</option>
+              <option value="font">字体库 (font)</option>
+              <option value="plugin">电脑插件 (plugin)</option>
+              <option value="rule">规则/音效包 (rule)</option>
+            </select>
+            <div class="flex gap-6" style="background:var(--bg-input);border:1px solid var(--border);border-radius:7px;padding:3px 9px">
+              <span class="muted" style="font-size:11.5px">模拟客户端版本过滤 (SemVer):</span>
+              <input class="input mono" id="store-client-ver" placeholder="如 1.1.0" oninput="renderStore()" style="width:92px;border:none;padding:2px 4px;background:transparent" />
+            </div>
+            <label class="check-chip"><input type="checkbox" id="store-include-shared" checked onchange="renderStore()" /> include_shared=true</label>
+            <input class="input" id="store-search" placeholder="关键词 / 标签..." oninput="renderStore()" style="margin-left:auto;width:190px" />
+          </div>
+        </div>
+        <div class="grid-3" id="store-grid"></div>
+      </section>
+
+      <!-- ==================== 4. STORAGE & OSS ==================== -->
+      <section class="view" id="view-storage">
+        <div class="grid-2 mb-14">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">全局双层分流策略（storage_policy）</div>
+                <div class="card-sub">应用绑定优先；绑定 local 但单文件超阈值时，自动升级大包默认驱动</div>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="openProviderFormDrawer()">+ 新增 OSS 驱动</button>
+            </div>
+            <div class="form-row mb-14">
+              <div class="form-group">
+                <label class="form-label">大包自动分流阈值 (auto_oss_threshold_mb)</label>
+                <div class="flex gap-8">
+                  <input type="range" min="5" max="100" value="20" id="threshold-range" oninput="updateThreshold(this.value)" style="flex:1;accent-color:var(--accent)" />
+                  <span class="mono pill pill-accent" id="threshold-val">20 MB</span>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">默认大包兜底驱动 (default_large_storage)</label>
+                <select class="select" id="fallback-storage" onchange="updateFallbackStorage(this.value)"></select>
+              </div>
+            </div>
+            <div class="flex between" style="padding-top:10px;border-top:1px solid var(--border);font-size:12px">
+              <span class="muted">本地缓存上限 <strong class="mono" style="color:var(--text)">5,120 MB</strong> · 超限自动 LRU 清理冷文件</span>
+              <button class="btn btn-sm" onclick="purgeColdCache()">🧹 清理冷缓存</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">双层路由分流模拟器</div>
+                <div class="card-sub">验证应用绑定 + 体积阈值兜底逻辑</div>
+              </div>
+            </div>
+            <div class="form-row mb-14">
+              <div class="form-group">
+                <label class="form-label">目标应用</label>
+                <select class="select" id="sim-app" onchange="runRoutingSim()"></select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">模拟产物大小 (MB)</label>
+                <input type="number" class="input mono" id="sim-size" value="45" min="1" max="2048" oninput="runRoutingSim()" />
+              </div>
+            </div>
+            <div class="sim-box flex between gap-12" id="sim-result"></div>
+          </div>
+        </div>
+
+        <div class="grid-3 mb-14" id="providers-grid"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">HK 本地磁盘缓存明细（LRU 淘汰队列）</div>
+              <div class="card-sub">路径：<code class="mono">/app/data/cache</code> · 图标与小预览图自动豁免清理</div>
+            </div>
+            <button class="btn btn-danger btn-sm" onclick="purgeColdCache()">一键释放冷门安装包</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>对象 Key</th><th>归属应用</th><th>体积</th><th>最后访问 (LRU)</th><th>类型</th><th>操作</th></tr></thead>
+              <tbody id="cache-files-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 5. REMOTE CONFIG (ETag) ==================== -->
+      <section class="view" id="view-remoteconfig">
+        <div class="grid-main-side">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">远程配置与功能开关编辑器</div>
+                <div class="card-sub">下发公告、热切音源开关、维护模式；保存自动重算 <code class="mono">ETag</code> 与版本号</div>
+              </div>
+              <select class="select mono" id="rc-app-select" onchange="loadRemoteConfig()"></select>
+            </div>
+            <div class="flex between mb-14" style="font-size:12px">
+              <div class="flex gap-8">
+                <span class="pill pill-accent mono" id="rc-ver-badge">v3</span>
+                <span class="pill pill-cyan mono" id="rc-etag-badge">ETag: "rc-9a81f2"</span>
+              </div>
+              <span class="muted" id="rc-updated-at">更新于 2026-12-10 15:20</span>
+            </div>
+            <textarea class="textarea" id="rc-json-editor" rows="15"></textarea>
+            <div class="flex between mt-14">
+              <span class="muted" style="font-size:12px" id="rc-valid-msg">✓ JSON 格式合法</span>
+              <div class="flex gap-8">
+                <button class="btn btn-sm" onclick="formatRemoteConfig()">格式化 JSON</button>
+                <button class="btn btn-primary btn-sm" onclick="saveRemoteConfig()">保存并发布新 ETag</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">ETag / 304 零流量轮询模拟器</div>
+                <div class="card-sub">验证 <code class="mono">GET /api/v1/apps/{app_id}/config</code> 条件请求</div>
+              </div>
+            </div>
+            <div class="form-group mb-14">
+              <label class="form-label">客户端请求头 If-None-Match</label>
+              <div class="flex gap-8">
+                <input class="input mono" id="rc-if-none-match" style="flex:1" placeholder='留空或填入当前 ETag' />
+                <button class="btn btn-sm" onclick="fillCurrentEtag()">填入当前 ETag</button>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm mb-14" style="width:100%" onclick="simulateRemoteConfigFetch()">▶ 发送模拟请求</button>
+            <pre class="code-block" id="rc-sim-output" style="min-height:240px"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 6. BETA & CRASHES ==================== -->
+      <section class="view" id="view-beta">
+        <div class="grid-main-side">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">极简崩溃与错误日志上报（保留 30 天）</div>
+                <div class="card-sub">为无后端 App 提供轻量异常收集：<code class="mono">POST /api/v1/apps/{app_id}/crashes</code>（单条 ≤ 32KB）</div>
+              </div>
+              <div class="flex gap-8">
+                <select class="select" id="crash-app-filter" onchange="renderCrashes()">
+                  <option value="all">全部应用</option>
+                  <option value="music-hub">music-hub</option>
+                  <option value="incognito-browser">incognito-browser</option>
+                  <option value="ktv-app">ktv-app</option>
+                </select>
+                <button class="btn btn-sm" onclick="simulateCrashReport()">+ 模拟客户端上报崩溃</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>时间</th><th>应用 / 版本</th><th>平台环境</th><th>错误摘要</th><th>操作</th></tr></thead>
+                <tbody id="crashes-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">灰度发布与内测白名单（Beta）</div>
+                <div class="card-sub">客户端传 <code class="mono">channel=beta&amp;device_id=xxx</code> 校验放行</div>
+              </div>
+            </div>
+            <div class="flex gap-6 mb-14">
+              <select class="select" id="wl-app" style="width:125px">
+                <option value="music-hub">music-hub</option>
+                <option value="incognito-browser">incognito-browser</option>
+                <option value="ktv-app">ktv-app</option>
+              </select>
+              <input class="input mono" id="wl-device" placeholder="device_id" style="flex:1" />
+              <input class="input" id="wl-note" placeholder="备注（如主力手机）" style="width:120px" />
+              <button class="btn btn-primary btn-sm" onclick="addWhitelist()">添加</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>应用</th><th>Device ID</th><th>备注</th><th></th></tr></thead>
+                <tbody id="whitelist-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 7. AI DOCS & MCP ==================== -->
+      <section class="view" id="view-docs">
+        <div class="card mb-14" style="background:linear-gradient(135deg, rgba(99,102,241,0.12), rgba(6,182,212,0.08));border-color:rgba(99,102,241,0.32)">
+          <div class="flex between wrap gap-12">
+            <div>
+              <div class="card-title">远程 MCP Server 运行中 <span class="pill pill-green">Streamable HTTP + SSE</span></div>
+              <div class="card-sub">端点：<code class="mono">https://hub.yourdomain.com/mcp</code> · Token：<code class="mono" id="mcp-token-mask">shp_mcp_live_••••8f2a</code></div>
+            </div>
+            <div class="flex gap-8 wrap">
+              <button class="btn btn-sm" onclick="rotateMcpToken()">🔄 轮换 Token</button>
+              <button class="btn btn-sm" onclick="openDocSourcesDrawer()">📚 文档仓库源配置</button>
+              <button class="btn btn-sm" onclick="openMcpConfigDrawer()">📋 生成 AI 工具配置</button>
+              <button class="btn btn-primary btn-sm" onclick="openMcpSandboxDrawer()">⚡ MCP 交互式联调沙盒</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="docs-layout">
+          <div class="doc-tree">
+            <input class="input" id="doc-search-input" placeholder="FTS5 全文检索（支持中英文）..." oninput="renderDocList()" />
+            <select class="select" id="doc-project-filter" onchange="renderDocList()">
+              <option value="all">全部项目 (含 global)</option>
+              <option value="global">global (全局规范)</option>
+              <option value="shiphub">shiphub</option>
+              <option value="music-hub">music-hub</option>
+              <option value="incognito-browser">incognito-browser</option>
+            </select>
+            <div id="doc-list" style="display:flex;flex-direction:column;gap:4px;margin-top:4px"></div>
+          </div>
+          <div class="doc-reader" id="doc-reader"></div>
+        </div>
+      </section>
+
+      <!-- ==================== 8. SYSTEM / WEBHOOK / BACKUP ==================== -->
+      <section class="view" id="view-system">
+        <div class="grid-2 mb-14">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">当前生效配置（<code class="mono">apps.yaml</code> 实时快照）</div>
+                <div class="card-sub">管理端所有变更均原子写入此文件并热重载，零停机</div>
+              </div>
+              <div class="flex gap-8">
+                <button class="btn btn-sm" onclick="toast('配置校验通过：Schema v1 合法，无悬空存储引用')">✓ 校验配置</button>
+                <button class="btn btn-sm" onclick="copyText(generateAppsYaml(), '已复制完整 apps.yaml')">复制 YAML</button>
+              </div>
+            </div>
+            <pre class="code-block" id="live-yaml-preview" style="max-height:360px"></pre>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <div class="card-title">GitHub Webhook 接入与模拟触发</div>
+                  <div class="card-sub">URL：<code class="mono">https://hub.yourdomain.com/api/v1/webhooks/github</code>（HMAC-SHA256 验签）</div>
+                </div>
+              </div>
+              <div class="flex gap-8 wrap">
+                <button class="btn btn-sm" onclick="simulateWebhook('release')">🚀 模拟 release.published</button>
+                <button class="btn btn-sm" onclick="simulateWebhook('push_docs')">📝 模拟 push (docs 变更)</button>
+                <button class="btn btn-sm" onclick="simulateWebhook('push_store')">🛍️ 模拟 push (商店资源变更)</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <div class="card-title">SQLite WAL 在线加密备份（每日 03:30）</div>
+                  <div class="card-sub">采用 <code class="mono">.backup</code> 无锁快照 + AES-256-CBC 加密上传至备用 R2</div>
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="runSqliteBackup()">立即备份</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>快照文件名</th><th>大小</th><th>目标存储</th><th>状态</th></tr></thead>
+                  <tbody id="backups-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">全量同步与 Webhook 审计日志</div>
+            <button class="btn btn-sm" onclick="triggerGlobalSync()">↻ 手动触发全量同步</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>时间</th><th>目标</th><th>任务类型</th><th>触发源</th><th>执行摘要</th><th>状态</th></tr></thead>
+              <tbody id="system-jobs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- ==================== DRAWER ==================== -->
+<div class="overlay" id="drawer-overlay" onclick="if(event.target===this) closeDrawer()">
+  <div class="drawer" id="drawer-content"></div>
+</div>
+
+<!-- ==================== AUTH LOCK SCREEN ==================== -->
+<div class="lock-screen" id="lock-screen">
+  <div class="lock-box">
+    <div class="flex gap-12">
+      <div class="brand-logo">S</div>
+      <div>
+        <div style="font-weight:700;font-size:16px">ShipHub 管理后台鉴权</div>
+        <div class="muted" style="font-size:12px">Tailscale 内网访问 · 双重 Admin Key 校验</div>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">输入 SHIPHUB_ADMIN_KEY（原型演示可直接点击解锁）</label>
+      <input class="input mono" type="password" value="shp_admin_demo_key_2026" id="lock-key-input" />
+    </div>
+    <button class="btn btn-primary" onclick="unlockScreen()">校验并进入控制面</button>
+  </div>
+</div>
+
+<div class="toast-stack" id="toast-stack"></div>
+
+<script>
+// ==================== FULL STATE ====================
+const state = {
+  mcpToken: "shp_mcp_live_9e4c2a1b8f2a",
+  storagePolicy: { auto_oss_threshold_mb: 20, default_large_storage: "r2", local_cache_max_mb: 5120 },
+  providers: [
+    { id: "local", type: "local", name: "HK 本地磁盘缓存", endpoint: "/app/data/cache", region: "hk-local", bucket: "/app/data/cache", domain: "https://hub.yourdomain.com/api/v1/dl", secret_ref: "无 (本地)", sign_ttl: "30m", enabled: true, latency: "3ms" },
+    { id: "aliyun-oss", type: "aliyun-oss", name: "阿里云 OSS（香港加速）", endpoint: "https://oss-cn-hongkong.aliyuncs.com", region: "cn-hongkong", bucket: "shiphub-releases-hk", domain: "https://oss-dl.yourdomain.com", secret_ref: "ALIYUN_OSS", sign_ttl: "30m", enabled: true, latency: "38ms" },
+    { id: "r2", type: "cloudflare-r2", name: "Cloudflare R2（大包免流量）", endpoint: "https://<acct>.r2.cloudflarestorage.com", region: "auto", bucket: "shiphub-large-assets", domain: "https://r2.yourdomain.com", secret_ref: "CF_R2", sign_ttl: "30m", enabled: true, latency: "54ms" }
+  ],
+  cacheFiles: [
+    { key: "releases/ktv-app/v0.9.5/ktv-app-0.9.5-android.apk", app: "ktv-app", sizeMB: 16.4, lastAccess: "3 分钟前", kind: "release" },
+    { key: "releases/mail-platform/v2.1.0/mail-platform-2.1.0-win-x64.exe", app: "mail-platform", sizeMB: 18.9, lastAccess: "22 分钟前", kind: "release" },
+    { key: "releases/ktv-app/v0.9.1/ktv-app-0.9.1-android.apk", app: "ktv-app", sizeMB: 15.8, lastAccess: "19 天前 (冷)", kind: "cold" },
+    { key: "media/music-hub/smoked-obsidian-icon.webp", app: "music-hub", sizeMB: 0.04, lastAccess: "1 分钟前", kind: "icon (豁免)" }
+  ],
+  apps: [
+    {
+      id: "music-hub", name: "聚合音乐管理", icon: "disc-3", emoji: "💿", color: "#6366f1", enabled: true,
+      repo: "owner/music-hub", private: true, platforms: ["android", "ios", "macos", "windows"],
+      assets_repo: "owner/music-hub-assets", storage: "aliyun-oss",
+      latest: "1.4.2", latest_beta: "1.5.0-beta.1", min_supported: "1.2.0", force_update: false,
+      adapters: { tauri: false, electron: true, sparkle: false },
+      doc_paths: ["docs/", "README.md", "AGENTS.md"],
+      releases: [
+        { tag: "v1.5.0-beta.1", version: "1.5.0-beta.1", channel: "beta", date: "2026-12-10", force: false, status: "active", assets: [
+          { file: "music-hub-1.5.0-beta.1-android-arm64.apk", platform: "android", arch: "arm64", size: "37.4 MB", storage: "aliyun-oss", sha256: "b1c2d081884c7d659a2feaa0c55ad999" }
+        ]},
+        { tag: "v1.4.2", version: "1.4.2", channel: "stable", date: "2026-12-10", force: false, status: "active", assets: [
+          { file: "music-hub-1.4.2-android-arm64.apk", platform: "android", arch: "arm64", size: "36.8 MB", storage: "aliyun-oss", sha256: "9f86d081884c7d659a2feaa0c55ad015" },
+          { file: "music-hub-1.4.2-macos-arm64.dmg", platform: "macos", arch: "arm64", size: "48.2 MB", storage: "aliyun-oss", sha256: "a3c1f092d81e4b65119feaa0c55ad901" }
+        ]}
+      ]
+    },
+    {
+      id: "ktv-app", name: "KTV 项目", icon: "mic-vocal", emoji: "🎤", color: "#a855f7", enabled: true,
+      repo: "owner/ktv-app", private: true, platforms: ["android", "ios"],
+      assets_repo: "", storage: "local",
+      latest: "0.9.5", latest_beta: "0.9.5", min_supported: "0.9.0", force_update: false,
+      adapters: { tauri: false, electron: false, sparkle: false },
+      doc_paths: ["docs/", "README.md"],
+      releases: [
+        { tag: "v0.9.5", version: "0.9.5", channel: "stable", date: "2026-12-09", force: false, status: "active", assets: [
+          { file: "ktv-app-0.9.5-android-universal.apk", platform: "android", arch: "universal", size: "16.4 MB", storage: "local", sha256: "c129e081884c7d659a2feaa0c55ad118" }
+        ]}
+      ]
+    },
+    {
+      id: "mail-platform", name: "邮件管理平台", icon: "mail", emoji: "✉️", color: "#10b981", enabled: true,
+      repo: "owner/mail-platform", private: false, platforms: ["windows", "macos"],
+      assets_repo: "", storage: "local",
+      latest: "2.1.0", latest_beta: "2.1.0", min_supported: "2.0.0", force_update: false,
+      adapters: { tauri: true, electron: false, sparkle: false },
+      doc_paths: ["docs/", "README.md"],
+      releases: [
+        { tag: "v2.1.0", version: "2.1.0", channel: "stable", date: "2026-12-07", force: false, status: "active", assets: [
+          { file: "mail-platform-2.1.0-win-x64.exe", platform: "windows", arch: "x64", size: "18.9 MB", storage: "local", sha256: "e881a081884c7d659a2feaa0c55ad772" }
+        ]}
+      ]
+    },
+    {
+      id: "incognito-browser", name: "谷歌内核无痕浏览器", icon: "shield-half", emoji: "🛡️", color: "#06b6d4", enabled: true,
+      repo: "owner/incognito-browser", private: true, platforms: ["windows", "macos", "android"],
+      assets_repo: "", storage: "r2",
+      latest: "3.2.1", latest_beta: "3.3.0-beta.2", min_supported: "3.0.0", force_update: true,
+      adapters: { tauri: false, electron: true, sparkle: true },
+      doc_paths: ["docs/", "AGENTS.md"],
+      releases: [
+        { tag: "v3.2.1", version: "3.2.1", channel: "stable", date: "2026-12-10", force: true, status: "active", assets: [
+          { file: "incognito-browser-3.2.1-win-x64.exe", platform: "windows", arch: "x64", size: "118.5 MB", storage: "r2", sha256: "f412c081884c7d659a2feaa0c55ad329" },
+          { file: "incognito-browser-3.2.1-macos-arm64.dmg", platform: "macos", arch: "arm64", size: "126.2 MB", storage: "r2", sha256: "b902c081884c7d659a2feaa0c55ad661" }
+        ]}
+      ]
+    }
+  ],
+  storeAssets: [
+    { id: "smoked-obsidian-glass", app_id: "music-hub", scope: "app_exclusive", category: "theme", name: "熏黑液态玻璃", version: "1.1.0", author: "owner", emoji: "🌙", icon: "moon-star", description: "低饱和中性暗色主题，适配高对比歌词与唱片播放页", platforms: ["android", "ios"], tags: ["dark", "glass"], min_app_version: "1.2.0", swatches: ["#120F15", "#1F222B", "#8E9AAF", "#E2E8F0"], storage: "aliyun-oss", size: "180 KB", iconSizeKB: 24, downloads: 312, status: "active", sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", payload: { mode: "dark", accent_color: "#8E9AAF", entry_file: "theme.json", supports_glass: true } },
+    { id: "lxgw-wenkai", app_id: "*", scope: "shared", category: "font", name: "霞鹜文楷 (LXGW WenKai)", version: "1.330.0", author: "lxgw", emoji: "字", icon: "type", description: "开源温润手写风格中文字体，全应用共享复用", platforms: ["android", "ios", "macos", "windows"], tags: ["zh-CN", "serif", "shared"], min_app_version: "1.0.0", swatches: [], storage: "aliyun-oss", size: "14.0 MB", iconSizeKB: 18, downloads: 842, status: "active", sha256: "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a", payload: { font_family: "LXGW WenKai", format: "ttf", weights: [400, 500, 700], subset: "zh-CN", preview_text: "落霞与孤鹜齐飞，秋水共长天一色 123456" } },
+    { id: "netease-lyrics-provider", app_id: "music-hub", scope: "app_exclusive", category: "plugin", name: "多源逐字歌词扩展", version: "2.0.3", author: "owner", emoji: "🧩", icon: "puzzle", description: "电脑端 JS 沙箱插件，提供毫秒级逐字歌词与双语翻译源", platforms: ["macos", "windows"], tags: ["lyrics", "sandbox"], min_app_version: "1.3.0", swatches: [], storage: "aliyun-oss", size: "92 KB", iconSizeKB: 15, downloads: 195, status: "active", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", payload: { runtime: "js-sandbox", entry: "dist/index.js", hooks: ["lyrics_provider"], permissions: ["network:https"] } },
+    { id: "source-han-sans", app_id: "*", scope: "shared", category: "font", name: "思源黑体精简版", version: "2.004.0", author: "adobe", emoji: "黑", icon: "type", description: "高清晰现代无衬线中文 UI 字体，跨音乐与 KTV 应用共享", platforms: ["android", "ios", "macos", "windows"], tags: ["sans", "zh-CN", "shared"], min_app_version: "1.0.0", swatches: [], storage: "r2", size: "24.6 MB", iconSizeKB: 19, downloads: 519, status: "active", sha256: "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35", payload: { font_family: "Source Han Sans SC", format: "otf", weights: [400, 700], subset: "full", preview_text: "声临其境，极简美学 0123456789" } },
+    { id: "ktv-concert-reverb", app_id: "ktv-app", scope: "app_exclusive", category: "rule", name: "LiveHouse 混响音效预设", version: "1.0.2", author: "owner", emoji: "🎛️", icon: "sliders", description: "针对人声优化的 8 组 DSP 混响与 EQ 曲线预设包", platforms: ["android", "ios"], tags: ["dsp", "reverb"], min_app_version: "0.9.0", swatches: ["#3B0764", "#7E22CE", "#EC4899"], storage: "local", size: "48 KB", iconSizeKB: 21, downloads: 64, status: "active", sha256: "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce", payload: { preset_type: "reverb_preset", engine: "ktv-dsp-v1", rule_count: 8, entry_file: "presets.json" } },
+    { id: "stealth-fingerprint-2026", app_id: "incognito-browser", scope: "app_exclusive", category: "rule", name: "反指纹与反追踪规则库", version: "2026.12.1", author: "owner", emoji: "🛡️", icon: "shield-check", description: "Canvas/WebGL 噪声策略与主流追踪器拦截规则集，免发版热更新", platforms: ["windows", "macos", "android"], tags: ["privacy", "stealth"], min_app_version: "3.0.0", swatches: [], storage: "r2", size: "1.8 MB", iconSizeKB: 16, downloads: 276, status: "active", sha256: "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d", payload: { preset_type: "fingerprint_rules", engine: "chromium-stealth-v2", rule_count: 1420, entry_file: "rules.bin" } }
+  ],
+  remoteConfigs: {
+    "music-hub": { version: 3, etag: '"rc-music-9a81f2"', updated: "2026-12-10 15:20", data: { maintenance_mode: false, announcement: { enabled: true, title: "液态玻璃主题上线", body: "前往主题商店免费下载熏黑液态玻璃主题" }, music_sources: { netease: true, qq: true, bilibili: true }, store_include_shared_fonts: true } },
+    "ktv-app": { version: 1, etag: '"rc-ktv-4c10e8"', updated: "2026-12-09 11:05", data: { maintenance_mode: false, default_dsp_preset: "ktv-concert-reverb", max_room_members: 8 } },
+    "mail-platform": { version: 2, etag: '"rc-mail-77b3d1"', updated: "2026-12-08 09:40", data: { maintenance_mode: false, imap_idle_timeout_sec: 120, enable_ai_summary: true } },
+    "incognito-browser": { version: 5, etag: '"rc-brw-f02e99"', updated: "2026-12-10 16:00", data: { maintenance_mode: false, auto_update_rules: true, doh_default: "https://cloudflare-dns.com/dns-query" } }
+  },
+  whitelist: [
+    { app: "music-hub", device: "dev_iphone16_owner", note: "主力测试手机" },
+    { app: "music-hub", device: "dev_macbook_m4", note: "开发笔记本" },
+    { app: "incognito-browser", device: "dev_win11_work", note: "办公室台式机" }
+  ],
+  crashes: [
+    { id: 101, time: "16:12:40", app: "music-hub", ver: "1.4.2", platform: "android 15 (arm64)", msg: "NullPointerException: LyricsCanvas.drawLine()", stack: "java.lang.NullPointerException: Attempt to invoke virtual method 'float Paint.measureText(String)'\n  at com.musichub.ui.LyricsCanvas.drawLine(LyricsCanvas.kt:142)\n  at com.musichub.player.PlayerView.onDraw(PlayerView.kt:89)" },
+    { id: 102, time: "14:55:18", app: "incognito-browser", ver: "3.2.1", platform: "windows 11 (x64)", msg: "WebGL2 noise hook timeout on context lost", stack: "Error: StealthHookTimeout (500ms)\n  at WebGLNoiseInjector.apply (stealth_v2.js:214)\n  at FrameBootstrap.onContextCreated (bootstrap.js:61)" },
+    { id: 103, time: "昨天 22:08", app: "ktv-app", ver: "0.9.5", platform: "ios 18.2", msg: "AVAudioEngine buffer underrun in reverb node", stack: "AVAudioEngineError code=-10863\n  at ReverbDSPChain.processBuffer (ReverbDSP.swift:93)" }
+  ],
+  docs: [
+    { project: "shiphub", path: "docs/TECH_DESIGN.md", title: "ShipHub 详细开发设计文档", sha: "a82f91c", updated: "10 分钟前",
+      lines: [
+        "# ShipHub 详细开发设计文档",
+        "## 1. 多驱动 OSS 双层分流",
+        "通过 StorageRouter.Resolve() 实现应用级绑定与全局体积阈值（默认 20 MB）兜底分流。",
+        "当应用绑定 local 但单文件超过阈值时，自动路由至 default_large_storage（如 Cloudflare R2）并签发 302 临时直链。",
+        "## 2. 短效签名安全下载代理",
+        "下载链接采用 base64url(payload).hmac_sha256 无状态短效签名，默认 TTL 30 分钟。",
+        "未命中缓存时通过 singleflight 合并并发回源 GitHub Private Asset，防止打爆 HK 出口带宽。",
+        "## 3. 远程 MCP Server",
+        "支持 Streamable HTTP (POST /mcp) 与 SSE (GET /mcp/sse)，提供 list_projects、get_project_overview、search_docs、read_doc。"
+      ] },
+    { project: "music-hub", path: "docs/THEME_SPEC.md", title: "聚合音乐主题引擎与插件规范", sha: "7c41d0e", updated: "2 小时前",
+      lines: [
+        "# 聚合音乐主题引擎与插件规范",
+        "## 主题 manifest.json 约定",
+        "所有手机端主题包必须声明 scope: \"app_exclusive\" 与 app_id: \"music-hub\"，并提供 preview.swatches 色板。",
+        "## 跨应用字体复用",
+        "客户端请求 GET /api/v1/apps/music-hub/assets?category=font&include_shared=true 自动合并 shared 字体库。"
+      ] },
+    { project: "incognito-browser", path: "docs/UPDATER_FLOW.md", title: "无痕浏览器百兆大包分发方案", sha: "3e90ab1", updated: "昨天",
+      lines: [
+        "# 无痕浏览器百兆大包分发方案",
+        "## 为什么绑定 Cloudflare R2",
+        "Chromium 内核桌面安装包单包超过 115 MB，绑定 r2 后由 Webhook 自动转存 R2，客户端 302 直链下载零流量费。"
+      ] },
+    { project: "global", path: "AGENTS.md", title: "多机 AI 辅助研发全局规范", sha: "f102c88", updated: "3 天前",
+      lines: [
+        "# 多机 AI 辅助研发全局规范",
+        "1. 所有项目的架构设计与接口契约必须存放于仓库 docs/ 目录。",
+        "2. AI 工具跨设备工作前，优先调用远程 MCP 的 get_project_overview 与 search_docs。",
+        "3. 严禁在客户端代码或 YAML 配置中硬编码任何 GitHub PAT 或 OSS AccessKey。"
+      ] }
+  ],
+  backups: [
+    { file: "shiphub_20261210_0330.tar.gz.enc", size: "4.8 MB", target: "r2:shiphub-backups/", status: "ok" },
+    { file: "shiphub_20261209_0330.tar.gz.enc", size: "4.6 MB", target: "r2:shiphub-backups/", status: "ok" },
+    { file: "shiphub_20261208_0330.tar.gz.enc", size: "4.5 MB", target: "r2:shiphub-backups/", status: "ok" }
+  ],
+  jobs: [
+    { time: "16:28:12", target: "music-hub", type: "release", trigger: "webhook", summary: "同步 v1.4.2（2 个产物已转存 aliyun-oss）", status: "success" },
+    { time: "16:15:04", target: "shiphub", type: "docs", trigger: "webhook", summary: "更新 docs/TECH_DESIGN.md，重建 FTS5 索引", status: "success" },
+    { time: "16:00:00", target: "all", type: "full", trigger: "cron", summary: "30 分钟定时巡检完成，无遗漏版本", status: "success" },
+    { time: "15:42:19", target: "incognito-browser", type: "release", trigger: "webhook", summary: "同步 v3.2.1（118.5MB 已分流至 r2）", status: "success" },
+    { time: "14:10:02", target: "music-hub", type: "store_assets", trigger: "manual", summary: "扫描资源商店 3 个 manifest，图标 ≤ 100KB 校验通过", status: "success" }
+  ],
+  activeDocIdx: 0,
+  storeScope: "all"
+};
+
+// ==================== HELPERS ====================
+const viewTitles = {
+  dashboard: "概览仪表盘",
+  apps: "应用与更新中心",
+  store: "通用资源商店（Asset Registry）",
+  storage: "多驱动 OSS 与本地缓存治理",
+  remoteconfig: "远程配置与功能开关（Remote Config + ETag）",
+  beta: "灰度发布白名单 & 极简崩溃日志",
+  docs: "多机 AI 文档中心 & 远程 MCP Server",
+  system: "apps.yaml 快照 / Webhook / SQLite 热备"
+};
+
+function switchView(name) {
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.getElementById("view-" + name).classList.add("active");
+  document.querySelectorAll(".nav-item").forEach(btn => btn.classList.toggle("active", btn.dataset.view === name));
+  document.getElementById("topbar-title").textContent = viewTitles[name];
+  if (name === "system") renderLiveYaml();
+  if (name === "remoteconfig") loadRemoteConfig();
+}
+document.querySelectorAll(".nav-item").forEach(b => b.addEventListener("click", () => switchView(b.dataset.view)));
+
+function toggleTheme() {
+  const h = document.documentElement;
+  h.setAttribute("data-theme", h.getAttribute("data-theme") === "dark" ? "light" : "dark");
+}
+function openLockScreen() { document.getElementById("lock-screen").classList.add("open"); }
+function unlockScreen() { document.getElementById("lock-screen").classList.remove("open"); toast("Admin Key 校验通过，已签发 HttpOnly 会话 Cookie"); }
+function openDrawer(html) { document.getElementById("drawer-content").innerHTML = html; document.getElementById("drawer-overlay").classList.add("open"); }
+function closeDrawer() { document.getElementById("drawer-overlay").classList.remove("open"); }
+function toast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<span class="dot green" style="margin:0"></span><span>${msg}</span>`;
+  document.getElementById("toast-stack").appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+function copyText(text, msg) { navigator.clipboard?.writeText(text).catch(() => {}); toast(msg || "已复制到剪贴板"); }
+function nowTime() { return new Date().toTimeString().slice(0, 8); }
+
+function cmpSemver(a, b) {
+  const pa = a.replace(/^v/, "").split("-")[0].split(".").map(Number);
+  const pb = b.replace(/^v/, "").split("-")[0].split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+// ==================== 1. JOBS & APPS ====================
+function renderJobs() {
+  const makeRow = j => `<tr><td class="mono muted">${j.time}</td><td class="mono">${j.target}</td><td><span class="pill pill-muted">${j.type}</span></td><td><span class="pill pill-accent">${j.trigger}</span></td><td>${j.summary}</td><td><span class="pill pill-green">✓ 成功</span></td></tr>`;
+  document.getElementById("dashboard-jobs-tbody").innerHTML = state.jobs.slice(0, 6).map(makeRow).join("");
+  document.getElementById("system-jobs-tbody").innerHTML = state.jobs.map(makeRow).join("");
+}
+
+function renderApps() {
+  const q = (document.getElementById("app-search")?.value || "").toLowerCase();
+  const st = document.getElementById("app-storage-filter")?.value || "all";
+  document.getElementById("nav-apps-count").textContent = state.apps.length;
+  document.getElementById("kpi-apps").textContent = state.apps.length;
+  const privCount = state.apps.filter(a => a.private).length;
+  document.getElementById("kpi-apps-meta").textContent = `${privCount} 私有仓 · ${state.apps.length - privCount} 公有仓 · ${state.apps.filter(a => a.enabled).length} 启用中`;
+
+  const list = state.apps.filter(a => {
+    if (st !== "all" && a.storage !== st) return false;
+    if (q && !`${a.id} ${a.name} ${a.repo}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  document.getElementById("apps-grid").innerHTML = list.map(app => {
+    const adapterTags = Object.entries(app.adapters).filter(([,v]) => v).map(([k]) => `<span class="pill pill-accent mono">${k}</span>`).join("");
+    return `
+      <div class="app-card ${app.enabled ? '' : 'disabled'}">
+        <div class="flex between gap-8">
+          <div class="flex gap-12">
+            <div class="icon-box" style="background:${app.color}22;border-color:${app.color}44">${app.emoji}</div>
+            <div>
+              <div class="flex gap-6 wrap">
+                <strong style="font-size:14.5px">${app.name}</strong>
+                <span class="pill ${app.private ? 'pill-amber' : 'pill-green'}">${app.private ? '🔒 私有' : '🌐 公有'}</span>
+                ${!app.enabled ? '<span class="pill pill-red">已停用</span>' : ''}
+              </div>
+              <div class="mono muted" style="font-size:11.5px">${app.id} · ${app.repo}</div>
+            </div>
+          </div>
+          <span class="pill pill-cyan mono">${app.storage}</span>
+        </div>
+
+        <div class="flex gap-6 wrap">
+          ${app.platforms.map(p => `<span class="pill pill-muted mono">${p}</span>`).join("")}
+          ${adapterTags}
+          ${app.assets_repo ? `<span class="pill pill-purple">🛍️ 商店</span>` : ""}
+          ${app.force_update ? `<span class="pill pill-red">强制更新</span>` : ""}
+        </div>
+
+        <div class="flex between wrap gap-8" style="padding-top:10px;border-top:1px solid var(--border);font-size:12px">
+          <div class="muted">最新：<strong class="mono" style="color:var(--text)">v${app.latest}</strong> · 最低：<span class="mono">v${app.min_supported}</span></div>
+          <div class="flex gap-6">
+            <button class="btn btn-sm" onclick="syncSingleApp('${app.id}')">同步</button>
+            <button class="btn btn-sm" onclick="openAppFormDrawer('${app.id}')">编辑</button>
+            <button class="btn btn-primary btn-sm" onclick="openAppReleasesDrawer('${app.id}')">版本与策略</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  // Refresh dependent selects
+  const simApp = document.getElementById("sim-app");
+  if (simApp) {
+    const cur = simApp.value;
+    simApp.innerHTML = state.apps.map(a => `<option value="${a.id}">${a.id}（默认绑定 ${a.storage}）</option>`).join("");
+    if (cur && state.apps.some(a => a.id === cur)) simApp.value = cur;
+  }
+  const rcSel = document.getElementById("rc-app-select");
+  if (rcSel) {
+    const cur = rcSel.value;
+    rcSel.innerHTML = state.apps.map(a => `<option value="${a.id}">${a.name} (${a.id})</option>`).join("");
+    if (cur && state.apps.some(a => a.id === cur)) rcSel.value = cur;
+  }
+}
+
+function openAppFormDrawer(editId) {
+  const editing = editId ? state.apps.find(a => a.id === editId) : null;
+  const provOptions = state.providers.map(p => `<option value="${p.id}" ${editing?.storage === p.id ? 'selected' : ''}>${p.id} (${p.name})</option>`).join("");
+  openDrawer(`
+    <div class="drawer-header">
+      <div>
+        <div style="font-weight:700;font-size:15px">${editing ? '编辑托管应用：' + editing.id : '可视化新增托管应用'}</div>
+        <div class="card-sub">校验通过后原子回写 apps.yaml 并免重启热重载</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">app_id *</label>
+          <input class="input mono" id="f-app-id" value="${editing?.id || ''}" ${editing ? 'disabled' : ''} placeholder="如 notes-sync" oninput="previewAppFormYaml()" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">显示名称 *</label>
+          <input class="input" id="f-app-name" value="${editing?.name || ''}" placeholder="如 极简笔记同步" oninput="previewAppFormYaml()" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">主代码仓库 (owner/repo) *</label>
+          <input class="input mono" id="f-app-repo" value="${editing?.repo || ''}" placeholder="owner/notes-sync" oninput="previewAppFormYaml()" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">资源商店仓库 (可选 assets_repo)</label>
+          <input class="input mono" id="f-app-assets-repo" value="${editing?.assets_repo || ''}" placeholder="owner/notes-assets" oninput="previewAppFormYaml()" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">绑定存储驱动 (storage)</label>
+          <select class="select" id="f-app-storage" onchange="previewAppFormYaml()">${provOptions}</select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">应用图标 (Lucide / WebP ≤100KB)</label>
+          <select class="select mono" id="f-app-icon" onchange="previewAppFormYaml()">
+            <option value="disc-3|💿" ${editing?.icon==='disc-3'?'selected':''}>disc-3 (💿)</option>
+            <option value="mic-vocal|🎤" ${editing?.icon==='mic-vocal'?'selected':''}>mic-vocal (🎤)</option>
+            <option value="mail|✉️" ${editing?.icon==='mail'?'selected':''}>mail (✉️)</option>
+            <option value="shield-half|🛡️" ${editing?.icon==='shield-half'?'selected':''}>shield-half (🛡️)</option>
+            <option value="sparkles|✨" ${!editing || editing?.icon==='sparkles'?'selected':''}>sparkles (✨)</option>
+            <option value="terminal|💻" ${editing?.icon==='terminal'?'selected':''}>terminal (💻)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">支持平台 (platforms)</label>
+        <div class="flex gap-8 wrap">
+          ${["android","ios","macos","windows","linux"].map(p => `<label class="check-chip"><input type="checkbox" class="f-plat" value="${p}" ${(!editing && (p==='android'||p==='windows')) || editing?.platforms.includes(p) ? 'checked' : ''} onchange="previewAppFormYaml()" /> ${p}</label>`).join("")}
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">桌面端自动更新框架适配 &amp; 仓库属性</label>
+        <div class="flex gap-8 wrap">
+          <label class="check-chip"><input type="checkbox" id="f-priv" ${!editing || editing.private ? 'checked' : ''} onchange="previewAppFormYaml()" /> 🔒 私有仓库</label>
+          <label class="check-chip"><input type="checkbox" id="f-ad-electron" ${editing?.adapters.electron ? 'checked' : ''} onchange="previewAppFormYaml()" /> Electron (latest.yml)</label>
+          <label class="check-chip"><input type="checkbox" id="f-ad-tauri" ${editing?.adapters.tauri ? 'checked' : ''} onchange="previewAppFormYaml()" /> Tauri (updater.json)</label>
+          <label class="check-chip"><input type="checkbox" id="f-ad-sparkle" ${editing?.adapters.sparkle ? 'checked' : ''} onchange="previewAppFormYaml()" /> Sparkle (appcast.xml)</label>
+        </div>
+      </div>
+      ${editing ? `
+      <div class="card flex between">
+        <div>
+          <div style="font-weight:600;font-size:13px">应用运行状态（停用后暂停对外分发与同步）</div>
+          <div class="card-sub">删除配置默认保留 OSS 远程物理文件，防止误删</div>
+        </div>
+        <div class="flex gap-8">
+          <button class="btn btn-sm" onclick="toggleAppEnabled('${editing.id}')">${editing.enabled ? '暂停应用' : '恢复启用'}</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteApp('${editing.id}')">删除应用</button>
+        </div>
+      </div>` : ''}
+      <div class="form-group">
+        <label class="form-label">apps.yaml 写入片段预览</label>
+        <pre class="code-block" id="f-yaml-preview"></pre>
+      </div>
+    </div>
+    <div class="drawer-footer">
+      <button class="btn" onclick="closeDrawer()">取消</button>
+      <button class="btn btn-primary" onclick="saveAppForm('${editId || ''}')">${editing ? '保存变更并热重载' : '创建并热重载 apps.yaml'}</button>
+    </div>
+  `);
+  previewAppFormYaml();
+}
+
+function previewAppFormYaml() {
+  const id = (document.getElementById("f-app-id")?.value || "new-app").trim();
+  const name = (document.getElementById("f-app-name")?.value || "未命名应用").trim();
+  const repo = (document.getElementById("f-app-repo")?.value || "owner/" + id).trim();
+  const assetsRepo = (document.getElementById("f-app-assets-repo")?.value || "").trim();
+  const storage = document.getElementById("f-app-storage")?.value || "local";
+  const [icon] = (document.getElementById("f-app-icon")?.value || "sparkles|✨").split("|");
+  const priv = document.getElementById("f-priv")?.checked;
+  const plats = [...document.querySelectorAll(".f-plat:checked")].map(c => c.value);
+  const el = document.getElementById("f-yaml-preview");
+  if (el) {
+    el.textContent = `  - id: ${id}\n    name: ${name}\n    icon: ${icon}\n    repo: "${repo}"\n    private: ${priv}\n    platforms: [${plats.join(", ")}]${assetsRepo ? `\n    assets_repo: "${assetsRepo}"` : ''}\n    storage: ${storage}`;
+  }
+}
+
+function saveAppForm(editId) {
+  const id = (document.getElementById("f-app-id").value || "notes-sync").trim();
+  const name = (document.getElementById("f-app-name").value || "极简笔记同步").trim();
+  const repo = (document.getElementById("f-app-repo").value || "owner/" + id).trim();
+  const assets_repo = document.getElementById("f-app-assets-repo").value.trim();
+  const storage = document.getElementById("f-app-storage").value;
+  const [icon, emoji] = document.getElementById("f-app-icon").value.split("|");
+  const priv = document.getElementById("f-priv").checked;
+  const platforms = [...document.querySelectorAll(".f-plat:checked")].map(c => c.value);
+  const adapters = {
+    electron: document.getElementById("f-ad-electron").checked,
+    tauri: document.getElementById("f-ad-tauri").checked,
+    sparkle: document.getElementById("f-ad-sparkle").checked
+  };
+
+  if (editId) {
+    const app = state.apps.find(a => a.id === editId);
+    Object.assign(app, { name, repo, assets_repo, storage, icon, emoji, private: priv, platforms, adapters });
+    toast(`已更新 [${editId}] 并原子回写 apps.yaml`);
+  } else {
+    state.apps.push({
+      id, name, icon, emoji, color: "#f59e0b", enabled: true, repo, private: priv,
+      platforms: platforms.length ? platforms : ["windows"], assets_repo, storage,
+      latest: "0.1.0", latest_beta: "0.1.0", min_supported: "0.1.0", force_update: false,
+      adapters, doc_paths: ["docs/", "README.md"],
+      releases: [{ tag: "v0.1.0", version: "0.1.0", channel: "stable", date: "2026-12-10", force: false, status: "active", assets: [] }]
+    });
+    state.remoteConfigs[id] = { version: 1, etag: `"rc-${id}-init"`, updated: nowTime(), data: { maintenance_mode: false } };
+    state.jobs.unshift({ time: nowTime(), target: id, type: "full", trigger: "config_add", summary: "新增应用并热重载 apps.yaml，已触发首次初始化同步", status: "success" });
+    toast(`已新增应用 [${id}]，回写 apps.yaml 并完成热重载`);
+  }
+  renderApps(); renderJobs(); renderLiveYaml(); runRoutingSim(); closeDrawer();
+}
+
+function toggleAppEnabled(id) {
+  const app = state.apps.find(a => a.id === id);
+  app.enabled = !app.enabled;
+  renderApps(); renderLiveYaml(); closeDrawer();
+  toast(`已${app.enabled ? '恢复启用' : '暂停停用'}应用 [${id}]`);
+}
+
+function deleteApp(id) {
+  state.apps = state.apps.filter(a => a.id !== id);
+  renderApps(); renderLiveYaml(); closeDrawer();
+  toast(`已从 apps.yaml 移除 [${id}]（远程 OSS 文件已安全保留）`);
+}
+
+function openAppReleasesDrawer(appId) {
+  const app = state.apps.find(a => a.id === appId);
+  openDrawer(`
+    <div class="drawer-header">
+      <div class="flex gap-12">
+        <span style="font-size:22px">${app.emoji}</span>
+        <div>
+          <div style="font-weight:700;font-size:15px">${app.name} · 版本与更新策略</div>
+          <div class="mono muted" style="font-size:11.5px">${app.repo} · 默认驱动 ${app.storage}</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="card flex between">
+        <div>
+          <div style="font-weight:600;font-size:13px">最低可用版本 (min_supported_version)</div>
+          <div class="card-sub">低于此版本自动返回 <code class="mono">force_update: true</code></div>
+        </div>
+        <input class="input mono" value="${app.min_supported}" style="width:96px;text-align:center" onchange="state.apps.find(a=>a.id==='${app.id}').min_supported=this.value;renderApps();toast('已更新最低可用版本为 v'+this.value)" />
+      </div>
+      ${app.releases.map(r => `
+        <div class="card">
+          <div class="flex between mb-14">
+            <div class="flex gap-8">
+              <strong class="mono" style="font-size:14.5px">${r.tag}</strong>
+              <span class="pill ${r.channel==='beta'?'pill-amber':'pill-green'}">${r.channel}</span>
+              <span class="muted" style="font-size:11.5px">${r.date}</span>
+            </div>
+            <label class="flex gap-6" style="font-size:12px;cursor:pointer">
+              <span class="muted">强制更新</span>
+              <span class="switch"><input type="checkbox" ${r.force?'checked':''} onchange="toast('已切换 ${r.tag} 强制更新策略')" /><span class="slider"></span></span>
+            </label>
+          </div>
+          ${r.assets.map(as => `
+            <div style="padding:10px;border-radius:7px;background:var(--bg-input);border:1px solid var(--border);margin-bottom:8px;font-size:12px">
+              <div class="flex between"><strong class="mono">${as.file}</strong><span class="pill pill-cyan mono">${as.storage} · 已同步</span></div>
+              <div class="flex between muted" style="margin-top:6px">
+                <span class="mono">${as.platform}/${as.arch} · ${as.size}</span>
+                <button class="btn btn-sm" onclick="copyText('https://hub.yourdomain.com/api/v1/dl/eyJrIjoicmVsZWFzZSIsImV4cCI6MTc2NTM1NjAwMH0.sig', '已复制 30 分钟短效签名链接')">复制短效链接</button>
+              </div>
+              <div class="mono muted" style="font-size:11px;margin-top:4px">SHA256: ${as.sha256}...</div>
+            </div>
+          `).join("") || '<div class="muted" style="font-size:12px">暂无构建产物</div>'}
+        </div>
+      `).join("")}
+    </div>
+    <div class="drawer-footer"><button class="btn btn-primary" onclick="closeDrawer()">完成</button></div>
+  `);
+}
+
+// ==================== UPDATE API & PARSER SIMULATORS ====================
+function openUpdateSimDrawer() {
+  openDrawer(`
+    <div class="drawer-header">
+      <div>
+        <div style="font-weight:700;font-size:15px">客户端更新检查 &amp; 桌面框架适配联调</div>
+        <div class="card-sub">验证 SemVer 比较、强制更新判定、白名单 Beta 通道及 Tauri/Electron/Sparkle 输出</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">目标应用 (app_id)</label>
+          <select class="select mono" id="us-app" onchange="runUpdateSim()">
+            ${state.apps.map(a => `<option value="${a.id}">${a.id}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">输出格式 / 协议适配器</label>
+          <select class="select mono" id="us-format" onchange="runUpdateSim()">
+            <option value="standard">标准 JSON (/updates/latest)</option>
+            <option value="electron">Electron (latest.yml)</option>
+            <option value="tauri">Tauri (updater.json)</option>
+            <option value="sparkle">macOS Sparkle (appcast.xml)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">客户端当前版本 (current_version)</label>
+          <input class="input mono" id="us-ver" value="1.1.0" oninput="runUpdateSim()" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">通道 (channel) &amp; 平台</label>
+          <div class="flex gap-6">
+            <select class="select mono" id="us-channel" onchange="runUpdateSim()" style="flex:1">
+              <option value="stable">stable</option>
+              <option value="beta">beta</option>
+            </select>
+            <select class="select mono" id="us-plat" onchange="runUpdateSim()" style="flex:1">
+              <option value="android">android</option>
+              <option value="macos">macos</option>
+              <option value="windows">windows</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">API 实时响应输出</label>
+        <pre class="code-block" id="us-output" style="min-height:260px"></pre>
+      </div>
+    </div>
+    <div class="drawer-footer"><button class="btn btn-primary" onclick="closeDrawer()">关闭</button></div>
+  `);
+  runUpdateSim();
+}
+
+function runUpdateSim() {
+  const app = state.apps.find(a => a.id === document.getElementById("us-app").value);
+  const fmt = document.getElementById("us-format").value;
+  const curVer = document.getElementById("us-ver").value.trim() || "1.0.0";
+  const ch = document.getElementById("us-channel").value;
+  const plat = document.getElementById("us-plat").value;
+  const targetVer = ch === "beta" ? app.latest_beta : app.latest;
+  const hasUpdate = cmpSemver(targetVer, curVer) > 0;
+  const forceUpdate = cmpSemver(curVer, app.min_supported) < 0 || app.force_update;
+  const dlUrl = `https://hub.yourdomain.com/api/v1/dl/eyJrIjoicmVsZWFzZSIsImFwcCI6IiR7YXBwLmlkfSJ9.9f8a21`;
+
+  let out = "";
+  if (fmt === "standard") {
+    out = JSON.stringify({
+      code: 0, message: "ok",
+      data: {
+        app_id: app.id, has_update: hasUpdate, force_update: hasUpdate ? forceUpdate : false,
+        min_supported_version: app.min_supported, latest_version: targetVer, channel: ch,
+        asset: hasUpdate ? { platform: plat, storage: app.storage, download_url: dlUrl, sha256: "9f86d081884c7d659a2feaa0c55ad015", expires_in: "30m" } : null
+      }
+    }, null, 2);
+  } else if (fmt === "electron") {
+    out = `# GET /api/v1/apps/${app.id}/updates/electron/${ch}/latest.yml\nversion: ${targetVer}\nfiles:\n  - url: ${dlUrl}\n    sha512: 9f86d081884c7d659a2feaa0c55ad015==\n    size: 50541200\nreleaseDate: '2026-12-10T08:00:00.000Z'`;
+  } else if (fmt === "tauri") {
+    out = JSON.stringify({ version: "v" + targetVer, notes: "支持液态玻璃主题与性能优化", pub_date: "2026-12-10T08:00:00Z", url: dlUrl, signature: "dW50cnVzdGVkIGNvbW1lbnQ6..." }, null, 2);
+  } else {
+    out = `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n  <channel>\n    <title>${app.name} Updates</title>\n    <item>\n      <title>Version ${targetVer}</title>\n      <enclosure url="${dlUrl}" sparkle:version="${targetVer}" type="application/octet-stream" />\n    </item>\n  </channel>\n</rss>`;
+  }
+  document.getElementById("us-output").textContent = out;
+}
+
+function openParserTestDrawer() {
+  openDrawer(`
+    <div class="drawer-header">
+      <div>
+        <div style="font-weight:700;font-size:15px">GitHub Release Asset 文件名解析测试器</div>
+        <div class="card-sub">验证后端内置正则如何自动识别 platform / arch / format 及关联 SHA256SUMS</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-group">
+        <label class="form-label">输入模拟 Release Asset 文件名</label>
+        <input class="input mono" id="pt-input" value="incognito-browser-3.2.1-macos-arm64.dmg" oninput="runParserTest()" />
+      </div>
+      <div class="flex gap-6 wrap">
+        <button class="btn btn-sm mono" onclick="document.getElementById('pt-input').value='music-hub-1.4.2-android-arm64-v8a.apk';runParserTest()">android.apk</button>
+        <button class="btn btn-sm mono" onclick="document.getElementById('pt-input').value='mail-platform-2.1.0-win-x64.exe';runParserTest()">win-x64.exe</button>
+        <button class="btn btn-sm mono" onclick="document.getElementById('pt-input').value='SHA256SUMS.txt';runParserTest()">SHA256SUMS.txt</button>
+      </div>
+      <pre class="code-block" id="pt-out"></pre>
+    </div>
+  `);
+  runParserTest();
+}
+
+function runParserTest() {
+  const f = (document.getElementById("pt-input").value || "").toLowerCase();
+  if (f.includes("sha256") || f.endsWith(".sig")) {
+    document.getElementById("pt-out").textContent = JSON.stringify({ role: "checksum_or_signature_sidecar", action: "解析内容并自动回填到同 Release 主安装包的 sha256/signature 字段" }, null, 2);
+    return;
+  }
+  let platform = "universal", arch = "universal", format = f.split(".").pop();
+  if (f.endsWith(".apk") || f.endsWith(".aab")) platform = "android";
+  else if (f.endsWith(".ipa")) platform = "ios";
+  else if (f.endsWith(".dmg") || f.includes("macos") || f.includes("darwin")) platform = "macos";
+  else if (f.endsWith(".exe") || f.endsWith(".msi") || f.includes("win")) platform = "windows";
+  else if (f.endsWith(".appimage") || f.endsWith(".deb") || f.includes("linux")) platform = "linux";
+
+  if (f.includes("arm64") || f.includes("aarch64")) arch = "arm64";
+  else if (f.includes("x64") || f.includes("x86_64") || f.includes("amd64")) arch = "x64";
+  else if (f.includes("x86") || f.includes("i386")) arch = "x86";
+  document.getElementById("pt-out").textContent = JSON.stringify({ role: "installable_binary", platform, arch, format }, null, 2);
+}
+
+// ==================== 3. STORE ====================
+function renderStore() {
+  const appFilter = document.getElementById("store-app-filter").value;
+  const catFilter = document.getElementById("store-cat-filter").value;
+  const clientVer = document.getElementById("store-client-ver").value.trim();
+  const incShared = document.getElementById("store-include-shared").checked;
+  const q = document.getElementById("store-search").value.trim().toLowerCase();
+
+  const list = state.storeAssets.filter(item => {
+    if (state.storeScope !== "all" && item.scope !== state.storeScope) return false;
+    if (!incShared && item.scope === "shared") return false;
+    if (appFilter !== "all") {
+      const matchApp = item.app_id === appFilter || (incShared && item.scope === "shared" && appFilter !== "*");
+      if (!matchApp) return false;
+    }
+    if (catFilter !== "all" && item.category !== catFilter) return false;
+    if (clientVer && cmpSemver(clientVer, item.min_app_version) < 0) return false;
+    if (q && !`${item.name} ${item.description} ${item.tags.join(" ")} ${item.id}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  document.getElementById("nav-store-count").textContent = state.storeAssets.length;
+  document.getElementById("store-grid").innerHTML = list.map(a => `
+    <div class="store-card" onclick="openAssetDetailDrawer('${a.id}')">
+      <div class="flex between gap-8">
+        <div class="flex gap-12">
+          <div class="icon-box" style="background:var(--bg-hover);font-weight:700">${a.emoji}</div>
+          <div>
+            <div style="font-weight:600">${a.name}</div>
+            <div class="mono muted" style="font-size:11px">v${a.version} · ${a.category}</div>
+          </div>
+        </div>
+        <span class="pill ${a.scope==='shared'?'pill-cyan':'pill-purple'}">${a.scope==='shared'?'跨应用共享 (*)':'独有 · '+a.app_id}</span>
+      </div>
+      <div class="muted" style="font-size:12px">${a.description}</div>
+      ${a.swatches.length ? `<div class="flex gap-6">${a.swatches.map(c => `<span class="swatch" style="background:${c}"></span>`).join("")}<span class="muted" style="font-size:11px">色板预览</span></div>` : ''}
+      <div class="flex between" style="margin-top:auto;padding-top:9px;border-top:1px solid var(--border);font-size:11px">
+        <span class="mono muted">兼容 &gt;= ${a.min_app_version} · ${a.size}</span>
+        <span class="pill pill-muted mono">${a.storage} · ↓${a.downloads}</span>
+      </div>
+    </div>
+  `).join("") || `<div class="card muted" style="grid-column:1/-1;text-align:center;padding:36px">当前筛选条件下无兼容资源（试试调高模拟客户端版本或开启 include_shared）</div>`;
+}
+
+document.querySelectorAll("#scope-tabs .tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll("#scope-tabs .tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    state.storeScope = tab.dataset.scope;
+    renderStore();
+  });
+});
+
+function openAssetDetailDrawer(assetId) {
+  const a = state.storeAssets.find(x => x.id === assetId);
+  const manifest = { schema_version: 1, id: a.id, app_id: a.app_id, scope: a.scope, category: a.category, name: a.name, version: a.version, platforms: a.platforms, compatibility: { min_app_version: a.min_app_version, max_app_version: null }, preview: { icon: a.icon, icon_size_kb: a.iconSizeKB, swatches: a.swatches }, artifact: { file: "package.zip", storage: a.storage, size: a.size, sha256: a.sha256 }, payload: a.payload };
+  openDrawer(`
+    <div class="drawer-header">
+      <div class="flex gap-12">
+        <div class="icon-box" style="background:var(--bg-hover)">${a.emoji}</div>
+        <div>
+          <div style="font-weight:700;font-size:15px">${a.name} <span class="mono muted">v${a.version}</span></div>
+          <div class="flex gap-6" style="margin-top:3px">
+            <span class="pill ${a.scope==='shared'?'pill-cyan':'pill-purple'}">${a.scope==='shared'?'跨应用共享 (*)':'应用独有 · '+a.app_id}</span>
+            <span class="pill pill-green">图标 ${a.iconSizeKB}KB (≤100KB ✓)</span>
+          </div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="card">
+        ${a.payload.preview_text ? `<div style="padding:12px;border-radius:7px;background:var(--bg-input);font-size:16px;margin-bottom:10px;border:1px solid var(--border)">${a.payload.preview_text}</div>` : ''}
+        ${a.swatches.length ? `<div class="flex gap-6 mb-14">${a.swatches.map(c => `<div style="flex:1;height:34px;border-radius:6px;background:${c};padding:4px 6px;font-size:10px;font-family:var(--mono);color:#fff;text-shadow:0 1px 2px #000">${c}</div>`).join("")}</div>` : ''}
+        <div class="flex between" style="font-size:12px"><span class="muted">SHA256 强制校验</span><span class="mono">${a.sha256.slice(0, 32)}...</span></div>
+      </div>
+      <pre class="code-block">${JSON.stringify(manifest, null, 2)}</pre>
+    </div>
+    <div class="drawer-footer">
+      <button class="btn" onclick="copyText(JSON.stringify(${JSON.stringify(manifest)}, null, 2), '已复制 manifest.json')">复制 Manifest</button>
+      <button class="btn btn-primary" onclick="closeDrawer()">关闭</button>
+    </div>
+  `);
+}
+
+function openStorePublishDrawer() {
+  openDrawer(`
+    <div class="drawer-header">
+      <div>
+        <div style="font-weight:700;font-size:15px">模拟 GitOps 仓库新增资源包 &amp; 校验</div>
+        <div class="card-sub">验证目录归属路径、图标 ≤ 100KB 规范与 Manifest 入库</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">资源归属 (scope)</label>
+          <select class="select" id="ns-scope">
+            <option value="app_exclusive">app_exclusive (music-hub 独有)</option>
+            <option value="shared">shared (跨应用共享 *)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">品类 (category)</label>
+          <select class="select" id="ns-cat">
+            <option value="theme">theme (主题)</option>
+            <option value="font">font (字体)</option>
+            <option value="plugin">plugin (插件)</option>
+            <option value="rule">rule (规则/音效)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">资源名称</label>
+          <input class="input" id="ns-name" value="极光青灰主题" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">最低兼容 App 版本</label>
+          <input class="input mono" id="ns-minver" value="1.2.0" />
+        </div>
+      </div>
+    </div>
+    <div class="drawer-footer">
+      <button class="btn" onclick="closeDrawer()">取消</button>
+      <button class="btn btn-primary" onclick="submitNewStoreAsset()">校验并入库</button>
+    </div>
+  `);
+}
+
+function submitNewStoreAsset() {
+  const scope = document.getElementById("ns-scope").value;
+  const cat = document.getElementById("ns-cat").value;
+  const name = document.getElementById("ns-name").value.trim() || "新资源包";
+  const minver = document.getElementById("ns-minver").value.trim() || "1.0.0";
+  state.storeAssets.unshift({
+    id: "custom-" + Date.now().toString().slice(-4),
+    app_id: scope === "shared" ? "*" : "music-hub",
+    scope, category: cat, name, version: "1.0.0", author: "owner", emoji: "✨", icon: "sparkles",
+    description: "通过 GitOps Manifest 校验新同步的商店资源包",
+    platforms: ["android", "ios", "macos", "windows"], tags: ["new"], min_app_version: minver,
+    swatches: cat === "theme" ? ["#0F172A", "#1E293B", "#38BDF8"] : [],
+    storage: "aliyun-oss", size: "220 KB", iconSizeKB: 18, downloads: 1, status: "active",
+    sha256: "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918",
+    payload: { entry_file: "entry.json" }
+  });
+  renderStore(); closeDrawer();
+  toast(`资源 [${name}] 校验通过（图标 18KB ≤ 100KB、SHA256 合法）并已上线商店`);
+}
+
+function rebuildStoreIndex() {
+  state.jobs.unshift({ time: nowTime(), target: "shared_assets", type: "store_assets", trigger: "manual", summary: `完成 ${state.storeAssets.length} 个资源包 Manifest 与图标校验`, status: "success" });
+  renderJobs();
+  toast("商店索引重建完成，全部资源 Manifest 校验通过");
+}
+
+// ==================== 4. STORAGE & CACHE ====================
+function renderProviders() {
+  document.getElementById("nav-oss-count").textContent = state.providers.length;
+  const fb = document.getElementById("fallback-storage");
+  fb.innerHTML = state.providers.filter(p => p.type !== "local").map(p => `<option value="${p.id}" ${p.id===state.storagePolicy.default_large_storage?'selected':''}>${p.id} (${p.name})</option>`).join("");
+
+  document.getElementById("providers-grid").innerHTML = state.providers.map(p => `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">${p.name}</div>
+          <div class="mono muted" style="font-size:11px">${p.id} · ${p.type}</div>
+        </div>
+        <span class="pill pill-green" id="status-${p.id}">● ${p.latency}</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;margin-bottom:12px">
+        <div class="flex between"><span class="muted">Bucket</span><span class="mono">${p.bucket}</span></div>
+        <div class="flex between"><span class="muted">加速域名</span><span class="mono">${p.domain}</span></div>
+        <div class="flex between"><span class="muted">.env 凭证引用</span><span class="mono">${p.secret_ref}</span></div>
+        <div class="flex between"><span class="muted">签名 TTL</span><span class="mono">${p.sign_ttl}</span></div>
+      </div>
+      <div class="flex gap-8">
+        <button class="btn btn-sm" style="flex:1" onclick="testProvider('${p.id}')">⚡ 探针测速</button>
+        <button class="btn btn-sm" onclick="openProviderFormDrawer('${p.id}')">编辑</button>
+      </div>
+    </div>
+  `).join("");
+  renderCacheFiles();
+}
+
+function renderCacheFiles() {
+  const totalMB = state.cacheFiles.reduce((s, f) => s + f.sizeMB, 0);
+  document.getElementById("kpi-cache").innerHTML = `${(totalMB/1024).toFixed(2)} <span style="font-size:13px" class="muted">/ 5 GB</span>`;
+  document.getElementById("kpi-cache-bar").style.width = Math.min(100, (totalMB / 5120) * 100 + 8) + "%";
+  document.getElementById("cache-files-tbody").innerHTML = state.cacheFiles.map((f, idx) => `
+    <tr>
+      <td class="mono" style="font-size:11.5px">${f.key}</td>
+      <td class="mono">${f.app}</td>
+      <td class="mono">${f.sizeMB} MB</td>
+      <td class="muted">${f.lastAccess}</td>
+      <td><span class="pill ${f.kind==='cold'?'pill-amber':'pill-muted'}">${f.kind}</span></td>
+      <td><button class="btn btn-sm" onclick="removeCacheFile(${idx})">清理</button></td>
+    </tr>
+  `).join("") || `<tr><td colspan="6" class="muted" style="text-align:center">本地缓存已清空</td></tr>`;
+}
+
+function removeCacheFile(idx) {
+  const f = state.cacheFiles.splice(idx, 1)[0];
+  renderCacheFiles();
+  toast(`已从 HK 本地缓存清理 ${f.key}（释放 ${f.sizeMB} MB）`);
+}
+
+function purgeColdCache() {
+  const before = state.cacheFiles.length;
+  state.cacheFiles = state.cacheFiles.filter(f => f.kind !== "cold");
+  renderCacheFiles();
+  toast(before > state.cacheFiles.length ? "已按 LRU 清理冷门安装包缓存" : "当前无超过 14 天未访问的冷门缓存");
+}
+
+function openProviderFormDrawer(editId) {
+  const p = editId ? state.providers.find(x => x.id === editId) : null;
+  openDrawer(`
+    <div class="drawer-header">
+      <div style="font-weight:700;font-size:15px">${p ? '编辑 OSS 驱动：' + p.id : '新增多厂商 OSS 存储驱动'}</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">驱动标识 (provider key)</label>
+          <input class="input mono" id="p-id" value="${p?.id || 'tencent-cos'}" ${p?'disabled':''} />
+        </div>
+        <div class="form-group">
+          <label class="form-label">厂商协议类型</label>
+          <select class="select" id="p-type">
+            <option value="tencent-cos" ${p?.type==='tencent-cos'?'selected':''}>tencent-cos (腾讯云 COS)</option>
+            <option value="aliyun-oss" ${p?.type==='aliyun-oss'?'selected':''}>aliyun-oss (阿里云 OSS)</option>
+            <option value="cloudflare-r2" ${p?.type==='cloudflare-r2'?'selected':''}>cloudflare-r2 (Cloudflare R2)</option>
+            <option value="s3" ${p?.type==='s3'?'selected':''}>s3 (通用 S3 兼容)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">显示名称</label><input class="input" id="p-name" value="${p?.name || '腾讯云 COS（异地容灾）'}" /></div>
+        <div class="form-group"><label class="form-label">Bucket 名称</label><input class="input mono" id="p-bucket" value="${p?.bucket || 'shiphub-cos-130000'}" /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">自定义加速域名</label><input class="input mono" id="p-domain" value="${p?.domain || 'https://cos-dl.yourdomain.com'}" /></div>
+        <div class="form-group"><label class="form-label">.env 凭证前缀 (secret_ref)</label><input class="input mono" id="p-secret" value="${p?.secret_ref || 'TENCENT_COS'}" /></div>
+      </div>
+      <div class="muted" style="font-size:11.5px">🔒 安全底线：AccessKey/SecretKey 仅存于服务器 <code class="mono">.env</code>，此处仅记录环境变量前缀，永不明文落盘至 YAML。</div>
+    </div>
+    <div class="drawer-footer">
+      <button class="btn" onclick="closeDrawer()">取消</button>
+      <button class="btn btn-primary" onclick="saveProvider('${editId || ''}')">保存并热重载</button>
+    </div>
+  `);
+}
+
+function saveProvider(editId) {
+  const id = document.getElementById("p-id").value.trim();
+  const data = {
+    id, type: document.getElementById("p-type").value, name: document.getElementById("p-name").value.trim(),
+    bucket: document.getElementById("p-bucket").value.trim(), domain: document.getElementById("p-domain").value.trim(),
+    secret_ref: document.getElementById("p-secret").value.trim(), endpoint: "https://s3-endpoint", region: "auto", sign_ttl: "30m", enabled: true, latency: "46ms"
+  };
+  if (editId) Object.assign(state.providers.find(x => x.id === editId), data);
+  else state.providers.push(data);
+  renderProviders(); renderLiveYaml(); closeDrawer();
+  toast(`已保存存储驱动 [${id}] 并热重载存储池`);
+}
+
+function testProvider(id) {
+  const b = document.getElementById("status-" + id);
+  b.textContent = "测试中..."; b.className = "pill pill-amber";
+  setTimeout(() => {
+    const ms = id === "local" ? 3 : Math.floor(Math.random()*35 + 25);
+    b.textContent = `● ${ms}ms`; b.className = "pill pill-green";
+    toast(`驱动 [${id}] 连通性探针通过（Put → Presign → Del，${ms}ms）`);
+  }, 450);
+}
+
+function updateThreshold(val) {
+  state.storagePolicy.auto_oss_threshold_mb = Number(val);
+  document.getElementById("threshold-val").textContent = val + " MB";
+  document.getElementById("dash-threshold").textContent = val + " MB";
+  runRoutingSim(); renderLiveYaml();
+}
+function updateFallbackStorage(val) {
+  state.storagePolicy.default_large_storage = val;
+  runRoutingSim(); renderLiveYaml();
+  toast(`大包兜底驱动已更新为 ${val}`);
+}
+function runRoutingSim() {
+  const app = state.apps.find(a => a.id === document.getElementById("sim-app").value);
+  if (!app) return;
+  const size = Number(document.getElementById("sim-size").value || 0);
+  const th = state.storagePolicy.auto_oss_threshold_mb;
+  let resolved = app.storage, reason = `命中应用级绑定 (${app.storage})`;
+  if (resolved === "local" && size > th) {
+    resolved = state.storagePolicy.default_large_storage;
+    reason = `原绑定 local，但 ${size} MB > 阈值 ${th} MB → 自动触发大包兜底`;
+  }
+  const mode = resolved === "local" ? "HK 本地缓存 SendFile (Range 断点续传)" : `302 签名直链跳转 (${resolved}，HK 零出站流量)`;
+  document.getElementById("sim-result").innerHTML = `<div><div class="muted" style="font-size:11.5px">${reason}</div><div style="font-weight:600;margin-top:2px">${mode}</div></div><span class="pill ${resolved==='local'?'pill-green':'pill-cyan'} mono">→ ${resolved}</span>`;
+}
+
+// ==================== 5. REMOTE CONFIG (ETag) ====================
+function loadRemoteConfig() {
+  const appId = document.getElementById("rc-app-select").value;
+  const rc = state.remoteConfigs[appId];
+  if (!rc) return;
+  document.getElementById("rc-ver-badge").textContent = "v" + rc.version;
+  document.getElementById("rc-etag-badge").textContent = "ETag: " + rc.etag;
+  document.getElementById("rc-updated-at").textContent = "更新于 " + rc.updated;
+  document.getElementById("rc-json-editor").value = JSON.stringify(rc.data, null, 2);
+  simulateRemoteConfigFetch();
+}
+function formatRemoteConfig() {
+  try {
+    const obj = JSON.parse(document.getElementById("rc-json-editor").value);
+    document.getElementById("rc-json-editor").value = JSON.stringify(obj, null, 2);
+    document.getElementById("rc-valid-msg").textContent = "✓ JSON 格式化成功";
+  } catch (e) { document.getElementById("rc-valid-msg").textContent = "✕ JSON 语法错误：" + e.message; }
+}
+function saveRemoteConfig() {
+  const appId = document.getElementById("rc-app-select").value;
+  try {
+    const obj = JSON.parse(document.getElementById("rc-json-editor").value);
+    const rc = state.remoteConfigs[appId];
+    rc.data = obj;
+    rc.version += 1;
+    rc.etag = `"rc-${appId.slice(0,4)}-${Math.random().toString(16).slice(2,8)}"`;
+    rc.updated = nowTime();
+    loadRemoteConfig();
+    toast(`已发布 [${appId}] 远程配置 v${rc.version}，新 ETag: ${rc.etag}`);
+  } catch (e) { toast("保存失败：JSON 格式错误"); }
+}
+function fillCurrentEtag() {
+  const appId = document.getElementById("rc-app-select").value;
+  document.getElementById("rc-if-none-match").value = state.remoteConfigs[appId].etag;
+  simulateRemoteConfigFetch();
+}
+function simulateRemoteConfigFetch() {
+  const appId = document.getElementById("rc-app-select").value;
+  const rc = state.remoteConfigs[appId];
+  const inm = document.getElementById("rc-if-none-match").value.trim();
+  const out = document.getElementById("rc-sim-output");
+  if (inm && inm === rc.etag) {
+    out.textContent = `HTTP/2 304 Not Modified\nETag: ${rc.etag}\nCache-Control: public, max-age=60\nContent-Length: 0\n\n// ✅ 命中 ETag 缓存，本次轮询零 JSON 流量消耗！`;
+  } else {
+    out.textContent = `HTTP/2 200 OK\nETag: ${rc.etag}\nContent-Type: application/json\n\n${JSON.stringify({ code: 0, version: rc.version, data: rc.data }, null, 2)}`;
+  }
+}
+
+// ==================== 6. BETA & CRASHES ====================
+function renderWhitelist() {
+  document.getElementById("whitelist-tbody").innerHTML = state.whitelist.map((w, i) => `
+    <tr><td class="mono">${w.app}</td><td class="mono">${w.device}</td><td class="muted">${w.note}</td><td><button class="btn btn-sm" onclick="state.whitelist.splice(${i},1);renderWhitelist();toast('已移出灰度白名单')">移除</button></td></tr>
+  `).join("");
+}
+function addWhitelist() {
+  const app = document.getElementById("wl-app").value;
+  const device = document.getElementById("wl-device").value.trim() || ("dev_" + Math.random().toString(36).slice(2,7));
+  const note = document.getElementById("wl-note").value.trim() || "测试设备";
+  state.whitelist.unshift({ app, device, note });
+  document.getElementById("wl-device").value = "";
+  renderWhitelist();
+  toast(`已将设备 [${device}] 加入 ${app} 灰度白名单`);
+}
+function renderCrashes() {
+  const af = document.getElementById("crash-app-filter").value;
+  const list = state.crashes.filter(c => af === "all" || c.app === af);
+  document.getElementById("nav-crash-count").textContent = state.crashes.length;
+  document.getElementById("crashes-tbody").innerHTML = list.map(c => `
+    <tr>
+      <td class="mono muted">${c.time}</td>
+      <td><strong class="mono">${c.app}</strong> <span class="pill pill-muted mono">v${c.ver}</span></td>
+      <td class="muted">${c.platform}</td>
+      <td style="color:var(--red)">${c.msg}</td>
+      <td><button class="btn btn-sm" onclick="openCrashDetail(${c.id})">堆栈</button></td>
+    </tr>
+  `).join("");
+}
+function openCrashDetail(id) {
+  const c = state.crashes.find(x => x.id === id);
+  openDrawer(`
+    <div class="drawer-header"><div style="font-weight:700">崩溃堆栈详情 · ${c.app} v${c.ver}</div><button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button></div>
+    <div class="drawer-body">
+      <div class="card" style="font-size:12px"><div class="flex between"><span class="muted">运行环境</span><span class="mono">${c.platform}</span></div><div class="flex between" style="margin-top:6px"><span class="muted">上报时间</span><span class="mono">${c.time}</span></div></div>
+      <div class="form-group"><label class="form-label">错误信息</label><div style="color:var(--red);font-weight:600">${c.msg}</div></div>
+      <div class="form-group"><label class="form-label">Stack Trace</label><pre class="code-block">${c.stack}</pre></div>
+    </div>
+  `);
+}
+function simulateCrashReport() {
+  state.crashes.unshift({ id: Date.now(), time: nowTime(), app: "music-hub", ver: "1.4.2", platform: "macos 15.2 (arm64)", msg: "PluginSandboxError: timeout exceeded (3000ms)", stack: "PluginSandboxError: lyrics_provider hook timed out\n  at QuickJSRuntime.eval (sandbox.rs:188)" });
+  renderCrashes();
+  toast("收到客户端模拟上报的 1 条崩溃日志");
+}
+
+// ==================== 7. DOCS & MCP ====================
+function renderDocList() {
+  const q = document.getElementById("doc-search-input").value.trim().toLowerCase();
+  const pf = document.getElementById("doc-project-filter").value;
+  const filtered = state.docs.filter(d => {
+    if (pf !== "all" && d.project !== pf) return false;
+    if (q && !(d.title + d.path + d.lines.join(" ") + d.project).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById("doc-list").innerHTML = filtered.map(d => {
+    const idx = state.docs.indexOf(d);
+    return `<button class="doc-file-btn ${idx===state.activeDocIdx?'active':''}" onclick="state.activeDocIdx=${idx};renderDocList()">
+      <div class="flex between" style="width:100%"><span class="pill pill-muted mono" style="font-size:10px">${d.project}</span><span class="muted" style="font-size:10.5px">${d.updated}</span></div>
+      <div style="font-weight:600;font-size:12.5px;margin-top:2px">${d.title}</div>
+      <div class="mono muted" style="font-size:11px">${d.path}</div>
+    </button>`;
+  }).join("") || `<div class="muted" style="padding:10px;font-size:12px">FTS5 未命中</div>`;
+  renderDocReader(q);
+}
+function renderDocReader(q) {
+  const d = state.docs[state.activeDocIdx];
+  let html = d.lines.map(l => {
+    if (l.startsWith("# ")) return `<h1>${l.slice(2)}</h1>`;
+    if (l.startsWith("## ")) return `<h2>${l.slice(3)}</h2>`;
+    return `<p>${l}</p>`;
+  }).join("");
+  if (q && q.length >= 2) html = html.replace(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')})(?![^<]*>)`, "gi"), "<mark>$1</mark>");
+  document.getElementById("doc-reader").innerHTML = `
+    <div class="flex between mb-14" style="padding-bottom:10px;border-bottom:1px solid var(--border)">
+      <div><span class="pill pill-accent mono">${d.project}</span> <span class="mono muted" style="margin-left:6px;font-size:12px">${d.path}</span></div>
+      <span class="mono muted" style="font-size:11.5px">commit ${d.sha} · ${d.lines.length} 行</span>
+    </div>
+    <div class="md-body">${html}</div>
+  `;
+}
+function rotateMcpToken() {
+  state.mcpToken = "shp_mcp_live_" + Math.random().toString(16).slice(2, 14);
+  document.getElementById("mcp-token-mask").textContent = state.mcpToken.slice(0, 13) + "••••" + state.mcpToken.slice(-4);
+  toast("已轮换远程 MCP Bearer Token，旧凭证立即失效");
+}
+function openDocSourcesDrawer() {
+  openDrawer(`
+    <div class="drawer-header"><div style="font-weight:700">文档聚合仓库源配置（doc_paths 白名单）</div><button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button></div>
+    <div class="drawer-body">
+      <div class="card"><div class="flex between"><strong>global（全局研发规范仓库）</strong><span class="pill pill-green">已启用</span></div><div class="mono muted" style="font-size:11.5px;margin-top:4px">owner/dev-standards · 监听：docs/, standards/, AGENTS.md</div></div>
+      ${state.apps.map(a => `<div class="card"><div class="flex between"><strong>${a.name} (${a.id})</strong><span class="pill pill-muted mono">${a.doc_paths.join(", ")}</span></div><div class="mono muted" style="font-size:11.5px;margin-top:4px">${a.repo}</div></div>`).join("")}
+    </div>
+  `);
+}
+function openMcpConfigDrawer() {
+  const httpCfg = JSON.stringify({ mcpServers: { "shiphub-docs": { url: "https://hub.yourdomain.com/mcp", headers: { Authorization: "Bearer " + state.mcpToken } } } }, null, 2);
+  const sseCfg = JSON.stringify({ mcpServers: { "shiphub-docs": { url: "https://hub.yourdomain.com/mcp/sse", headers: { Authorization: "Bearer " + state.mcpToken } } } }, null, 2);
+  openDrawer(`
+    <div class="drawer-header"><div style="font-weight:700">多机 AI 工具 MCP 配置生成器</div><button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button></div>
+    <div class="drawer-body">
+      <div class="form-group"><label class="form-label">Streamable HTTP（推荐：Cursor / Claude Code / Codex）</label><pre class="code-block">${httpCfg}</pre></div>
+      <div class="form-group"><label class="form-label">SSE 向下兼容模式（旧版 MCP 客户端）</label><pre class="code-block">${sseCfg}</pre></div>
+    </div>
+    <div class="drawer-footer"><button class="btn btn-primary" onclick="copyText(\`${httpCfg}\`, '已复制 Streamable HTTP MCP 配置')">复制推荐配置</button></div>
+  `);
+}
+function openMcpSandboxDrawer() {
+  openDrawer(`
+    <div class="drawer-header"><div style="font-weight:700">远程 MCP 交互式联调沙盒 (POST /mcp)</div><button class="btn btn-ghost btn-sm" onclick="closeDrawer()">✕</button></div>
+    <div class="drawer-body">
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">调用工具 (tools/call)</label>
+          <select class="select mono" id="mcp-t" onchange="runMcpSandbox()">
+            <option value="search_docs">search_docs</option>
+            <option value="read_doc">read_doc</option>
+            <option value="list_projects">list_projects</option>
+            <option value="get_project_overview">get_project_overview</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">查询关键词 / 项目 ID</label>
+          <input class="input mono" id="mcp-arg" value="分流" oninput="runMcpSandbox()" />
+        </div>
+      </div>
+      <div class="form-group"><label class="form-label">JSON-RPC 2.0 实时响应</label><pre class="code-block" id="mcp-sb-out" style="min-height:260px"></pre></div>
+    </div>
+  `);
+  runMcpSandbox();
+}
+function runMcpSandbox() {
+  const t = document.getElementById("mcp-t").value;
+  const arg = document.getElementById("mcp-arg").value.trim();
+  let payload = {};
+  if (t === "search_docs") {
+    const hits = state.docs.filter(d => (d.title + d.lines.join(" ")).toLowerCase().includes(arg.toLowerCase())).map(d => ({ project_id: d.project, path: d.path, title: d.title, snippet: d.lines.find(l => l.toLowerCase().includes(arg.toLowerCase())) || d.lines[0] }));
+    payload = { query: arg, total_hits: hits.length, hits };
+  } else if (t === "read_doc") {
+    const d = state.docs.find(x => x.project === arg) || state.docs[0];
+    payload = { project_id: d.project, path: d.path, commit_sha: d.sha, total_lines: d.lines.length, content: d.lines.join("\n") };
+  } else if (t === "list_projects") {
+    payload = { projects: ["global", "shiphub", ...state.apps.map(a => a.id)] };
+  } else {
+    const d = state.docs.filter(x => x.project === (arg || "shiphub"));
+    payload = { project_id: arg || "shiphub", files: d.map(x => ({ path: x.path, title: x.title, lines: x.lines.length })) };
+  }
+  document.getElementById("mcp-sb-out").textContent = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] } }, null, 2);
+}
+
+// ==================== 8. SYSTEM / YAML / WEBHOOK / BACKUP ====================
+function generateAppsYaml() {
+  const provs = state.providers.map(p => `  ${p.id}:\n    type: ${p.type}\n    bucket: ${p.bucket}\n    domain: ${p.domain}${p.type!=='local'?`\n    secret_ref: ${p.secret_ref}`:''}\n    sign_ttl: ${p.sign_ttl}`).join("\n\n");
+  const apps = state.apps.map(a => `  - id: ${a.id}\n    name: ${a.name}\n    enabled: ${a.enabled}\n    icon: ${a.icon}\n    repo: "${a.repo}"\n    private: ${a.private}\n    platforms: [${a.platforms.join(", ")}]${a.assets_repo?`\n    assets_repo: "${a.assets_repo}"`:''}\n    storage: ${a.storage}`).join("\n\n");
+  return `schema_version: 1\n\nstorage_policy:\n  auto_oss_threshold_mb: ${state.storagePolicy.auto_oss_threshold_mb}\n  default_large_storage: ${state.storagePolicy.default_large_storage}\n  local_cache_max_mb: ${state.storagePolicy.local_cache_max_mb}\n\nstorage_providers:\n${provs}\n\napps:\n${apps}`;
+}
+function renderLiveYaml() { document.getElementById("live-yaml-preview").textContent = generateAppsYaml(); }
+function renderBackups() {
+  document.getElementById("backups-tbody").innerHTML = state.backups.map(b => `<tr><td class="mono" style="font-size:11.5px">${b.file}</td><td class="mono">${b.size}</td><td class="mono muted">${b.target}</td><td><span class="pill pill-green">✓ 已加密</span></td></tr>`).join("");
+}
+function runSqliteBackup() {
+  state.backups.unshift({ file: `shiphub_manual_${Date.now().toString().slice(-4)}.tar.gz.enc`, size: "4.9 MB", target: "r2:shiphub-backups/", status: "ok" });
+  renderBackups();
+  toast("SQLite WAL 在线快照（.backup）已完成并 AES-256 加密上传至 R2");
+}
+function simulateWebhook(kind) {
+  const map = {
+    release: { target: "music-hub", type: "release", summary: "HMAC-SHA256 验签通过 · 收到 release.published，自动转存 aliyun-oss" },
+    push_docs: { target: "shiphub", type: "docs", summary: "HMAC-SHA256 验签通过 · 命中 docs/*.md 变更，已增量更新 FTS5" },
+    push_store: { target: "music-hub", type: "store_assets", summary: "HMAC-SHA256 验签通过 · 扫描到新主题 manifest.json 并刷新索引" }
+  }[kind];
+  state.jobs.unshift({ time: nowTime(), target: map.target, type: map.type, trigger: "webhook", summary: map.summary, status: "success" });
+  renderJobs();
+  toast("Webhook 模拟投递成功：" + map.summary);
+}
+function syncSingleApp(id) {
+  state.jobs.unshift({ time: nowTime(), target: id, type: "release", trigger: "manual", summary: "手动同步 Release 与文档完成", status: "success" });
+  renderJobs(); toast(`已触发 [${id}] 手动同步`);
+}
+function triggerGlobalSync() {
+  state.jobs.unshift({ time: nowTime(), target: "all", type: "full", trigger: "manual", summary: `全量同步完成（${state.apps.length} 应用 / ${state.storeAssets.length} 资源 / ${state.docs.length} 文档）`, status: "success" });
+  renderJobs(); toast("全量同步任务已执行完成");
+}
+
+// ==================== INIT ====================
+renderJobs();
+renderApps();
+renderStore();
+renderProviders();
+runRoutingSim();
+loadRemoteConfig();
+renderWhitelist();
+renderCrashes();
+renderDocList();
+renderBackups();
+renderLiveYaml();
+</script>
+</body>
+</html>

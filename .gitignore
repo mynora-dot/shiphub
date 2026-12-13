@@ -1,0 +1,37 @@
+# Secrets & runtime config / data
+.env
+.env.*
+*.env
+!/configs/.env.example
+/configs/apps.yaml
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.enc
+*.pem
+*.key
+
+# Build artifacts & compiled outputs
+/shiphub
+/shiphub.exe
+/bin/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+*.tsbuildinfo
+
+# Local caches, logs & IDE files
+/.shiphub-work/
+/.idea/
+/.vscode/
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,20 @@
+schema_version: 1
+storage_policy:
+  auto_oss_threshold_mb: 20
+  default_large_storage: ""
+  local_cache_max_mb: 5120
+storage_providers:
+  local:
+    type: local
+    enabled: true
+    sign_ttl: 30m
+  # r2:
+  #   type: cloudflare-r2
+  #   enabled: true
+  #   endpoint: https://ACCOUNT.r2.cloudflarestorage.com
+  #   region: auto
+  #   bucket: shiphub-assets
+  #   prefix: shiphub/
+  #   secret_ref: R2
+  #   sign_ttl: 20m
+apps: []
