@@ -45,4 +45,18 @@ func TestManifestSchemaAndCompatibility(t *testing.T) {
 			t.Errorf("accepted invalid modification %s", modification[1])
 		}
 	}
+
+	pluginRaw := `{
+		"schema_version":1, "id":"com.noramusic.catalog.kg", "app_id":"noramusic-desktop","scope":"app_exclusive",
+		"category":"plugin","name":"酷狗音乐曲库","version":"0.0.1","platforms":["windows","macos","linux"],
+		"tags":["catalog"],"compatibility":{"min_app_version":"0.0.1","max_app_version":null},
+		"preview":{"icon":"disc-3"},
+		"payload":{"runtime":"js-sandbox","entry":"index.js","hooks":["music_catalog"],
+			"permissions":[{"key":"api","name":"net.https","required":true,"origins":["https://songsearch.kugou.com"]}],
+			"kind":"catalog","publisher":"com.noramusic","icon_svg":"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},
+		"artifact":{"file":"com.noramusic.catalog.kg-0.0.1.nmp","size_bytes":60097,"sha256":"` + strings.Repeat("b", 64) + `"}
+	}`
+	if _, err := Parse([]byte(pluginRaw), "noramusic-desktop", "plugin", "com.noramusic.catalog.kg"); err != nil {
+		t.Fatalf("plugin manifest with structured permissions and extra payload fields rejected: %v", err)
+	}
 }

@@ -80,6 +80,17 @@ func decode(raw []byte, target any) error {
 	return nil
 }
 
+func decodePayload(raw []byte, target any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if err := d.Decode(target); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return errors.New("expected one JSON object")
+	}
+	return nil
+}
+
 func Parse(body []byte, owner, category, id string) (Manifest, error) {
 	var m Manifest
 	if len(body) > MaxManifest {
@@ -177,7 +188,7 @@ func validatePayload(category string, payload json.RawMessage) error {
 			Entry  string `json:"entry_file"`
 			Glass  *bool  `json:"supports_glass"`
 		}
-		if decode(payload, &value) == nil && slices.Contains([]string{"light", "dark", "system"}, value.Mode) &&
+		if decodePayload(payload, &value) == nil && slices.Contains([]string{"light", "dark", "system"}, value.Mode) &&
 			color.MatchString(value.Accent) && storage.ValidKey(value.Entry) && value.Glass != nil {
 			return nil
 		}
@@ -189,7 +200,7 @@ func validatePayload(category string, payload json.RawMessage) error {
 			Subset  string `json:"subset"`
 			Text    string `json:"preview_text"`
 		}
-		if decode(payload, &value) == nil && strings.TrimSpace(value.Family) != "" && len(value.Weights) > 0 &&
+		if decodePayload(payload, &value) == nil && strings.TrimSpace(value.Family) != "" && len(value.Weights) > 0 &&
 			slices.Contains([]string{"ttf", "otf", "woff2"}, value.Format) &&
 			slices.Contains([]string{"zh-CN", "zh-TW", "latin", "full"}, value.Subset) && value.Text != "" {
 			for _, weight := range value.Weights {
@@ -204,10 +215,10 @@ func validatePayload(category string, payload json.RawMessage) error {
 			Runtime     string         `json:"runtime"`
 			Entry       string         `json:"entry"`
 			Hooks       []string       `json:"hooks"`
-			Permissions []string       `json:"permissions"`
+			Permissions []any          `json:"permissions"`
 			Settings    map[string]any `json:"settings_schema"`
 		}
-		if decode(payload, &value) == nil && slices.Contains([]string{"js-sandbox", "wasm"}, value.Runtime) &&
+		if decodePayload(payload, &value) == nil && slices.Contains([]string{"js-sandbox", "wasm"}, value.Runtime) &&
 			storage.ValidKey(value.Entry) && value.Hooks != nil && value.Permissions != nil {
 			return nil
 		}
@@ -218,7 +229,7 @@ func validatePayload(category string, payload json.RawMessage) error {
 			Count  *int   `json:"rule_count"`
 			Entry  string `json:"entry_file"`
 		}
-		if decode(payload, &value) == nil && value.Type != "" && value.Engine != "" &&
+		if decodePayload(payload, &value) == nil && value.Type != "" && value.Engine != "" &&
 			value.Count != nil && *value.Count >= 0 && storage.ValidKey(value.Entry) {
 			return nil
 		}
