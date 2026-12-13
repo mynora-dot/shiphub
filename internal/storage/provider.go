@@ -44,11 +44,25 @@ func Fingerprint(provider config.Provider) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func credentialsFor(name string, cfg config.Provider) (id, secret, session string, err error) {
-	id = os.Getenv(cfg.SecretRef + "_ACCESS_KEY_ID")
-	secret = os.Getenv(cfg.SecretRef + "_ACCESS_KEY_SECRET")
-	if id == "" || secret == "" {
-		err = fmt.Errorf("storage_providers.%s.secret_ref: credentials missing from environment", name)
+type CredentialResolver func(name string) (id, secret, session string, ok bool, err error)
+
+func credentialsFor(name string, cfg config.Provider, resolve CredentialResolver) (id, secret, session string, err error) {
+	if resolve != nil {
+		id, secret, session, ok, rerr := resolve(name)
+		if rerr != nil {
+			return "", "", "", fmt.Errorf("storage_providers.%s: %w", name, rerr)
+		}
+		if ok && id != "" && secret != "" {
+			return id, secret, session, nil
+		}
 	}
-	return id, secret, os.Getenv(cfg.SecretRef + "_SESSION_TOKEN"), err
+	if cfg.SecretRef != "" {
+		id = os.Getenv(cfg.SecretRef + "_ACCESS_KEY_ID")
+		secret = os.Getenv(cfg.SecretRef + "_ACCESS_KEY_SECRET")
+		session = os.Getenv(cfg.SecretRef + "_SESSION_TOKEN")
+		if id != "" && secret != "" {
+			return id, secret, session, nil
+		}
+	}
+	return "", "", "", fmt.Errorf("storage_providers.%s: credentials missing (configure in Admin UI or set %s_ACCESS_KEY_ID/SECRET in .env)", name, cfg.SecretRef)
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -72,6 +73,18 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 	}()
 	if err := adminauth.Bootstrap(ctx, database, env); err != nil {
 		return nil, err
+	}
+	stores.ResolveCredentials = func(name string) (string, string, string, bool, error) {
+		c, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		id, sec, sess, err := database.GetStorageCredentials(c, env.HMACSecret, name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", "", false, nil
+		}
+		if err != nil {
+			return "", "", "", false, err
+		}
+		return id, sec, sess, true, nil
 	}
 	env.AdminPassword = ""
 	jobs := scheduler.New(database, log)

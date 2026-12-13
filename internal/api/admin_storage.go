@@ -38,8 +38,14 @@ func (s *Server) storageList(c *gin.Context) {
 	for _, entry := range entries {
 		files = append(files, cacheFile{entry, strings.HasPrefix(entry.Key, "media/") || pinned[entry.Key]})
 	}
+	hints, err := s.DB.ListStorageCredentialHints(c.Request.Context())
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	Success(c, http.StatusOK, gin.H{
 		"storage_policy": cfg.StoragePolicy, "storage_providers": cfg.StorageProviders,
+		"credential_hints": hints,
 		"cache": gin.H{"size_bytes": total, "max_bytes": cfg.StoragePolicy.LocalCacheMaxMB * config.MiB, "files": files},
 	})
 }
@@ -59,19 +65,95 @@ func (s *Server) storageProvider(c *gin.Context) {
 	var body struct {
 		ID string `json:"id"`
 		config.Provider
+		AccessKeyID     string `json:"access_key_id"`
+		AccessKeySecret string `json:"access_key_secret"`
+		SessionToken    string `json:"session_token"`
 	}
 	if !decode(c, &body, 16<<10, false) {
 		return
+	}
+	body.ID = strings.TrimSpace(body.ID)
+	body.AccessKeyID = strings.TrimSpace(body.AccessKeyID)
+	body.AccessKeySecret = strings.TrimSpace(body.AccessKeySecret)
+	body.SessionToken = strings.TrimSpace(body.SessionToken)
+	if !config.ID(body.ID) {
+		invalid(c, "storage_providers: invalid provider name")
+		return
+	}
+	hasNewCreds := body.AccessKeyID != "" || body.AccessKeySecret != ""
+	if hasNewCreds {
+		if body.Provider.Type == "local" {
+			invalid(c, "local storage provider does not accept OSS credentials")
+			return
+		}
+		if body.AccessKeyID == "" || body.AccessKeySecret == "" {
+			invalid(c, "access_key_id and access_key_secret must both be provided")
+			return
+		}
+	}
+	_, existedBefore := s.Config.Get().StorageProviders[body.ID]
+	var prevID, prevSec, prevSess string
+	var hadPrevCreds bool
+	if hasNewCreds {
+		if pid, psec, psess, err := s.DB.GetStorageCredentials(c.Request.Context(), s.Env.HMACSecret, body.ID); err == nil {
+			prevID, prevSec, prevSess, hadPrevCreds = pid, psec, psess, true
+		}
+		if _, err := s.DB.UpsertStorageCredentials(c.Request.Context(), s.Env.HMACSecret, body.ID, body.AccessKeyID, body.AccessKeySecret, body.SessionToken); err != nil {
+			invalid(c, err.Error())
+			return
+		}
+		s.Storage.Invalidate(body.ID)
 	}
 	err := s.Config.Edit(func(cfg *config.Config) error {
 		cfg.StorageProviders[body.ID] = body.Provider
 		return nil
 	})
 	if err != nil {
+		if hasNewCreds {
+			if hadPrevCreds {
+				_, _ = s.DB.UpsertStorageCredentials(c.Request.Context(), s.Env.HMACSecret, body.ID, prevID, prevSec, prevSess)
+			} else if !existedBefore {
+				_ = s.DB.DeleteStorageCredentials(c.Request.Context(), body.ID)
+			}
+			s.Storage.Invalidate(body.ID)
+		}
 		s.configError(c, err)
 		return
 	}
 	Success(c, http.StatusOK, gin.H{"id": body.ID, "provider": s.Config.Get().StorageProviders[body.ID]})
+}
+
+func (s *Server) deleteStorageProvider(c *gin.Context) {
+	id := strings.TrimSpace(c.Param("provider"))
+	if id == "" || id == "local" {
+		invalid(c, "local storage provider cannot be deleted")
+		return
+	}
+	cfg := s.Config.Get()
+	if cfg.StoragePolicy.DefaultLargeStorage == id {
+		invalid(c, "storage provider is set as default_large_storage")
+		return
+	}
+	for _, app := range cfg.Apps {
+		if app.Storage == id {
+			invalid(c, "storage provider is currently used by app "+app.ID)
+			return
+		}
+	}
+	err := s.Config.Edit(func(next *config.Config) error {
+		if _, ok := next.StorageProviders[id]; !ok {
+			return sql.ErrNoRows
+		}
+		delete(next.StorageProviders, id)
+		return nil
+	})
+	if err != nil {
+		s.configError(c, err)
+		return
+	}
+	_ = s.DB.DeleteStorageCredentials(c.Request.Context(), id)
+	s.Storage.Invalidate(id)
+	Success(c, http.StatusOK, gin.H{"deleted": id})
 }
 
 func (s *Server) storageTest(c *gin.Context) {

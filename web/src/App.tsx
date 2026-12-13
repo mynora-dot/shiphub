@@ -515,6 +515,11 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
         else { await apiClient.storageProvider(provider); storage.reload(); yaml.reload(); reloadDashboard(); }
         setProbes((current) => { const next = { ...current }; delete next[provider.id]; return next; });
         notify(`已保存存储驱动 ${provider.id}`); close();
+      }}
+      onDelete={async (id) => {
+        if (mock) setMockProviders((current) => current.filter((item) => item.id !== id));
+        else { await apiClient.deleteStorageProvider(id); storage.reload(); yaml.reload(); reloadDashboard(); }
+        notify(`已删除存储驱动 ${id}`); close();
       }} />}
     {drawer?.type === 'mcp_config' && <McpConfigDrawer mock={mock} onClose={close} onCopy={copy} />}
     {drawer?.type === 'mcp_sandbox' && <McpSandboxDrawer projects={projects ?? []} docs={mock ? INITIAL_DOCS : []} mock={mock} onClose={close} />}

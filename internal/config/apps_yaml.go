@@ -249,8 +249,8 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("storage_providers.%s: invalid local provider settings", name)
 			}
 		case "aliyun-oss", "cloudflare-r2", "tencent-cos", "s3":
-			if !validURL(p.Endpoint) || p.Region == "" || p.Bucket == "" || strings.ContainsAny(p.Bucket, " /\\:?#") || !envKey.MatchString(p.SecretRef) {
-				return fmt.Errorf("storage_providers.%s: endpoint, region, bucket and secret_ref are required", name)
+			if !validURL(p.Endpoint) || p.Region == "" || p.Bucket == "" || strings.ContainsAny(p.Bucket, " /\\:?#") || (p.SecretRef != "" && !envKey.MatchString(p.SecretRef)) {
+				return fmt.Errorf("storage_providers.%s: endpoint, region and bucket are required", name)
 			}
 		default:
 			return fmt.Errorf("storage_providers.%s.type: unsupported provider", name)

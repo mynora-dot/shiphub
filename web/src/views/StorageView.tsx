@@ -105,7 +105,7 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
               <dt>Bucket</dt><dd className="font-mono break-all">{p.bucket || '—'}</dd>
               <dt>服务端点</dt><dd className="font-mono break-all">{p.endpoint || '—'}</dd>
               <dt>加速域名</dt><dd className="font-mono break-all">{p.domain || '—'}</dd>
-              <dt>凭证前缀</dt><dd className="font-mono break-all">{p.secret_ref || '—'}</dd>
+              <dt>凭证来源</dt><dd className="font-mono break-all">{p.type === 'local' ? '本地' : p.key_id_hint ? `数据库加密 (${p.key_id_hint})` : p.secret_ref ? `.env (${p.secret_ref})` : '未配置'}</dd>
               <dt>签名 TTL</dt><dd className="font-mono">{p.sign_ttl || '—'}</dd>
             </dl>
             {p.probe_error && <p className="text-xs break-words" style={{ color: 'var(--red)' }}>{p.probe_error}</p>}

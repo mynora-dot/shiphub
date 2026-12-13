@@ -119,4 +119,35 @@ func TestGitHubTokenManagement(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when deleting in-use token, got %d body=%s", w.Code, w.Body.String())
 	}
+
+	// 5. Create OSS provider using DB-encrypted credentials (no secret_ref needed)
+	w = req(http.MethodPost, "/admin/api/storage/providers", map[string]any{
+		"id":                "r2-main",
+		"type":              "cloudflare-r2",
+		"enabled":           true,
+		"endpoint":          "https://127.0.0.1:9443",
+		"region":            "auto",
+		"bucket":            "shiphub-assets",
+		"sign_ttl":          "30m",
+		"access_key_id":     "R2KEY1234567890ABCD",
+		"access_key_secret": "R2SECRET_SUPER_SECRET_VALUE",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("create oss provider status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// 6. GET /admin/api/storage should return masked key_id_hint and never plaintext secret
+	w = req(http.MethodGet, "/admin/api/storage", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list storage status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"r2-main":"R2KE••••ABCD"`)) || bytes.Contains(w.Body.Bytes(), []byte(`R2SECRET_SUPER_SECRET_VALUE`)) {
+		t.Fatalf("unexpected storage list body=%s", w.Body.String())
+	}
+
+	// 7. Delete unused OSS provider
+	w = req(http.MethodDelete, "/admin/api/storage/providers/r2-main", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete oss provider status=%d body=%s", w.Code, w.Body.String())
+	}
 }

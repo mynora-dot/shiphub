@@ -52,6 +52,10 @@ export interface StorageProviderConfig {
 export interface StorageProviderItem extends StorageProviderConfig {
   id: string;
   name: string;
+  key_id_hint?: string;
+  access_key_id?: string;
+  access_key_secret?: string;
+  session_token?: string;
   latency_ms?: number;
   probe_error?: string;
 }

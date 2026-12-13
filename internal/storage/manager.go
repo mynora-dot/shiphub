@@ -11,9 +11,20 @@ import (
 )
 
 type Manager struct {
-	dataDir string
-	mu      sync.Mutex
-	entries map[driverKey]StorageProvider
+	dataDir            string
+	ResolveCredentials CredentialResolver
+	mu                 sync.Mutex
+	entries            map[driverKey]StorageProvider
+}
+
+func (m *Manager) Invalidate(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k := range m.entries {
+		if k.name == name {
+			delete(m.entries, k)
+		}
+	}
 }
 
 type driverKey struct {
@@ -70,10 +81,10 @@ func (m *Manager) provider(key driverKey) (StorageProvider, error) {
 		return provider, nil
 	}
 	if key.cfg.Type == "aliyun-oss" {
-		return newAliOSS(key.name, key.cfg)
+		return newAliOSS(key.name, key.cfg, m.ResolveCredentials)
 	}
 	if key.cfg.Type != "local" {
-		return newS3(key.name, key.cfg)
+		return newS3(key.name, key.cfg, m.ResolveCredentials)
 	}
 	root := filepath.Join(m.dataDir, "cache")
 	if key.cfg.Bucket != "" {

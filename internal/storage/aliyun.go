@@ -21,8 +21,8 @@ type AliOSS struct {
 	ttl                  time.Duration
 }
 
-func newAliOSS(name string, cfg config.Provider) (*AliOSS, error) {
-	id, secret, session, err := credentialsFor(name, cfg)
+func newAliOSS(name string, cfg config.Provider, resolve CredentialResolver) (*AliOSS, error) {
+	id, secret, session, err := credentialsFor(name, cfg, resolve)
 	if err != nil {
 		return nil, err
 	}

@@ -27,8 +27,8 @@ type S3 struct {
 	delivery                   *url.URL
 }
 
-func newS3(name string, cfg config.Provider) (*S3, error) {
-	id, secret, session, err := credentialsFor(name, cfg)
+func newS3(name string, cfg config.Provider, resolve CredentialResolver) (*S3, error) {
+	id, secret, session, err := credentialsFor(name, cfg, resolve)
 	if err != nil {
 		return nil, err
 	}

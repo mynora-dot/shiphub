@@ -99,6 +99,7 @@ func (s *Server) Router() (*gin.Engine, error) {
 	admin.GET("/storage", s.storageList)
 	admin.POST("/storage/policy", s.storagePolicy)
 	admin.POST("/storage/providers", s.storageProvider)
+	admin.DELETE("/storage/providers/:provider", s.deleteStorageProvider)
 	admin.POST("/storage/providers/:provider/test", s.storageTest)
 	admin.POST("/storage/local/purge", s.purgeCache)
 	admin.GET("/github-tokens", s.githubTokens)

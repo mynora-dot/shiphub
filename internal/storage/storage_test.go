@@ -64,7 +64,7 @@ func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 	defer origin.Close()
 	cfg := config.Provider{Type: "aliyun-oss", Region: "cn-hangzhou", Endpoint: origin.URL,
 		Bucket: "shiphub-assets", Prefix: "prefix/", SecretRef: "TEST_OSS", SignTTL: "20m"}
-	driver, err := newAliOSS("oss", cfg)
+	driver, err := newAliOSS("oss", cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 	}
 
 	cfg.Domain = "https://download.example.com"
-	driver, err = newAliOSS("oss", cfg)
+	driver, err = newAliOSS("oss", cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestR2DeliveryUsesOriginSignature(t *testing.T) {
 	t.Setenv("TEST_R2_ACCESS_KEY_SECRET", "test-secret")
 	cfg := config.Provider{Type: "cloudflare-r2", Region: "auto", Endpoint: "https://account.r2.cloudflarestorage.com",
 		Bucket: "shiphub-assets", Prefix: "prefix/", SecretRef: "TEST_R2", SignTTL: "20m", Domain: "https://download.example.com"}
-	driver, err := newS3("r2", cfg)
+	driver, err := newS3("r2", cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

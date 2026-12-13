@@ -100,6 +100,7 @@ export interface StorageData {
 interface StorageDTO {
   storage_policy: StoragePolicy;
   storage_providers: Record<string, StorageProviderConfig>;
+  credential_hints?: Record<string, string>;
   cache: {
     size_bytes: number;
     max_bytes: number;
@@ -191,7 +192,9 @@ export const apiClient = {
     const dto = await read<StorageDTO>('/storage', signal);
     return {
       policy: dto.storage_policy, cacheBytes: dto.cache.size_bytes,
-      providers: Object.entries(dto.storage_providers).map(([id, p]) => ({ id, name: id === 'local' ? '本地存储' : id, ...p })),
+      providers: Object.entries(dto.storage_providers).map(([id, p]) => ({
+        id, name: id === 'local' ? '本地存储' : id, key_id_hint: dto.credential_hints?.[id], ...p,
+      })),
       cacheFiles: dto.cache.files.map((file) => ({
         key: file.object_key, app_id: file.object_key.split('/')[1] ?? '', size_mb: file.size_bytes / (1024 * 1024),
         last_access: formatTime(file.last_used_at), kind: file.object_key.startsWith('media/') ? 'icon' : 'release',
@@ -200,10 +203,14 @@ export const apiClient = {
     };
   },
   storagePolicy: (policy: Partial<StoragePolicy>) => write<StoragePolicy>('/storage/policy', 'POST', policy),
-  storageProvider: ({ id, type, endpoint, region, bucket, prefix, domain, secret_ref, sign_ttl, enabled }: StorageProviderItem) =>
+  storageProvider: ({ id, type, endpoint, region, bucket, prefix, domain, secret_ref, sign_ttl, enabled, access_key_id, access_key_secret, session_token }: StorageProviderItem) =>
     write<{ id: string; provider: StorageProviderConfig }>('/storage/providers', 'POST', {
       id, type, endpoint, region, bucket, prefix, domain, secret_ref, sign_ttl, enabled,
+      access_key_id: access_key_id || undefined,
+      access_key_secret: access_key_secret || undefined,
+      session_token: session_token || undefined,
     }),
+  deleteStorageProvider: (id: string) => write<{ deleted: string }>(`/storage/providers/${segment(id)}`, 'DELETE'),
   probe: (id: string) => write<{ ok: boolean; latency_ms: number; error: string }>(`/storage/providers/${segment(id)}/test`, 'POST'),
   purge: (objectKey?: string) => write<{ removed: number }>('/storage/local/purge', 'POST', objectKey ? { object_key: objectKey } : {}),
 

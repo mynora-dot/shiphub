@@ -359,11 +359,15 @@ export function StorePublishDrawer({ apps, mock, onClose, onSync, onPublish }: {
   </Drawer>;
 }
 
-export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave }: {
+export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, onDelete }: {
   editing: StorageProviderItem | null; providers: StorageProviderItem[]; mock: boolean; onClose: Close;
   onSave: (provider: StorageProviderItem, isEdit: boolean) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
 }) {
-  const [provider, setProvider] = useState<StorageProviderItem>(editing ?? { id: '', name: '', type: 's3', sign_ttl: '30m', enabled: false });
+  const [provider, setProvider] = useState<StorageProviderItem>(editing ?? { id: '', name: '', type: 'cloudflare-r2', sign_ttl: '30m', enabled: true });
+  const [keyId, setKeyId] = useState('');
+  const [keySecret, setKeySecret] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const { pending, error, run } = useAction();
   const set = (patch: Partial<StorageProviderItem>) => setProvider((previous) => ({ ...previous, ...patch }));
   const local = provider.type === 'local';
@@ -376,31 +380,47 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave }
       event.preventDefault();
       void run(async () => {
         if (!editing && providers.some((item) => item.id === provider.id)) throw new Error('此驱动标识已存在，请在列表中编辑它。');
-        const result = local ? { id: provider.id, type: provider.type, name: provider.name, sign_ttl: provider.sign_ttl, enabled: true } : provider;
+        const result: StorageProviderItem = local
+          ? { id: provider.id, type: provider.type, name: provider.name, sign_ttl: provider.sign_ttl, enabled: true }
+          : { ...provider, access_key_id: keyId.trim(), access_key_secret: keySecret.trim() };
         await onSave(result, !!editing);
       });
     }}>
       <div className={grid}>
-        <Field label="驱动标识"><input className="sh-input font-mono" required pattern={identifier} disabled={!!editing} value={provider.id}
+        <Field label="驱动标识"><input className="sh-input font-mono" required pattern={identifier} disabled={!!editing} placeholder="r2 或 aliyun-oss" value={provider.id}
           onChange={(e) => set({ id: e.target.value })} /></Field>
         <Field label="协议类型"><select className="sh-select" value={provider.type} disabled={local} onChange={(e) => set({ type: e.target.value as StorageType })}>
-          {local && <option value="local">local</option>}{['s3', 'cloudflare-r2', 'aliyun-oss', 'tencent-cos'].map((type) => <option key={type}>{type}</option>)}
+          {local && <option value="local">local</option>}{['cloudflare-r2', 'aliyun-oss', 'tencent-cos', 's3'].map((type) => <option key={type}>{type}</option>)}
         </select></Field>
         {mock && <Field label="显示名称"><input className="sh-input" value={provider.name} onChange={(e) => set({ name: e.target.value })} /></Field>}
         {!local && <>
           <Field label="Endpoint"><input className="sh-input font-mono" type="url" required placeholder="https://…" value={provider.endpoint ?? ''}
             onChange={(e) => set({ endpoint: e.target.value })} /></Field>
-          <Field label="Region"><input className="sh-input font-mono" required value={provider.region ?? ''} onChange={(e) => set({ region: e.target.value })} /></Field>
+          <Field label="Region"><input className="sh-input font-mono" required placeholder="auto / cn-hongkong" value={provider.region ?? ''} onChange={(e) => set({ region: e.target.value })} /></Field>
           <Field label="Bucket"><input className="sh-input font-mono" required value={provider.bucket ?? ''} onChange={(e) => set({ bucket: e.target.value })} /></Field>
           <Field label="对象前缀（可选）"><input className="sh-input font-mono" value={provider.prefix ?? ''} onChange={(e) => set({ prefix: e.target.value })} /></Field>
-          <Field label="加速域名（可选）"><input className="sh-input font-mono" type="url" value={provider.domain ?? ''} onChange={(e) => set({ domain: e.target.value })} /></Field>
-          <Field label="凭证环境变量前缀"><input className="sh-input font-mono" required value={provider.secret_ref ?? ''}
+          <Field label="加速域名（可选）"><input className="sh-input font-mono" type="url" placeholder="https://r2.yourdomain.com" value={provider.domain ?? ''} onChange={(e) => set({ domain: e.target.value })} /></Field>
+          <Field label="签名 TTL"><input className="sh-input font-mono" placeholder="30m" value={provider.sign_ttl ?? ''} onChange={(e) => set({ sign_ttl: e.target.value })} /></Field>
+          <Field label={editing?.key_id_hint ? `AccessKey ID（当前 ${editing.key_id_hint}，留空不变）` : 'AccessKey ID（加密存入数据库）'}>
+            <input className="sh-input font-mono" placeholder={editing?.key_id_hint ? '留空保持原密钥' : 'LTAI... / R2 Access Key ID'} value={keyId} onChange={(e) => setKeyId(e.target.value)} />
+          </Field>
+          <Field label={editing?.key_id_hint ? 'AccessKey Secret（留空不变）' : 'AccessKey Secret（加密存入数据库）'}>
+            <input type="password" className="sh-input font-mono" placeholder={editing?.key_id_hint ? '留空保持原密钥' : '输入 AccessKey Secret'} value={keySecret} onChange={(e) => setKeySecret(e.target.value)} />
+          </Field>
+          <Field label=".env 凭证前缀（可选兜底）"><input className="sh-input font-mono" placeholder="留空则使用上方数据库加密密钥" value={provider.secret_ref ?? ''}
             onChange={(e) => set({ secret_ref: e.target.value })} /></Field>
         </>}
-        <Field label="签名 TTL"><input className="sh-input font-mono" placeholder="30m" value={provider.sign_ttl ?? ''} onChange={(e) => set({ sign_ttl: e.target.value })} /></Field>
+        {local && <Field label="签名 TTL"><input className="sh-input font-mono" placeholder="30m" value={provider.sign_ttl ?? ''} onChange={(e) => set({ sign_ttl: e.target.value })} /></Field>}
       </div>
       {!local && <Check label="启用驱动" checked={provider.enabled} onChange={(enabled) => set({ enabled })} />}
     </form>
+    {editing && !local && <div className="sh-card flex items-center gap-2 flex-wrap">
+      <strong className="text-xs flex-1">删除驱动（需先解除应用绑定与大包兜底）</strong>
+      <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={pending} onClick={() => {
+        if (confirmDelete) void run(() => onDelete(editing.id));
+        else setConfirmDelete(true);
+      }}>{confirmDelete ? '确认删除' : '删除驱动'}</button>
+    </div>}
   </Drawer>;
 }
 
