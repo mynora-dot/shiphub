@@ -5,7 +5,7 @@ import { useResource } from '../api/useResource';
 import { cmpSemver, formatTime, parseReleaseFilename } from '../lib/utils';
 import { PLATFORMS } from '../types/shiphub';
 import type {
-  AppItem, AppModules, Channel, CrashReportItem, DocFileItem, DocProject, MinimumVersions, Platform,
+  AppItem, AppModules, Channel, CrashReportItem, DocFileItem, DocProject, GitHubTokenItem, MinimumVersions, Platform,
   ReleaseItem, StorageProviderItem, StorageType, StoreAssetItem, StoreCategory,
 } from '../types/shiphub';
 import { Drawer, ItemIcon, Pill, ResourceNotice } from './ui';
@@ -48,9 +48,10 @@ const moduleLabels: Record<keyof AppModules, string> = {
   updates: '应用更新', store: '资源商店', docs: '文档索引', remote_config: '远程配置', crash_report: '崩溃上报',
 };
 
-export function AppFormDrawer({ editing, providers, onClose, onSave, onToggleEnabled, onDelete }: {
+export function AppFormDrawer({ editing, providers, githubTokens, onClose, onSave, onToggleEnabled, onDelete }: {
   editing: AppItem | null;
   providers: StorageProviderItem[];
+  githubTokens: GitHubTokenItem[];
   onClose: Close;
   onSave: (app: AppItem, isEdit: boolean) => Promise<void>;
   onToggleEnabled: (id: string) => Promise<void>;
@@ -86,6 +87,10 @@ export function AppFormDrawer({ editing, providers, onClose, onSave, onToggleEna
         <Field label="默认存储驱动"><select className="sh-select" value={item.storage} onChange={(e) => set({ storage: e.target.value })}>
           {providers.length === 0 && <option value="local">local</option>}
           {providers.filter((provider) => provider.enabled).map((provider) => <option key={provider.id} value={provider.id}>{provider.id}</option>)}
+        </select></Field>
+        <Field label="GitHub Token 凭证"><select className="sh-select" value={item.github_token_id ?? ''} onChange={(e) => set({ github_token_id: e.target.value })}>
+          <option value="">默认（公有仓或 .env 兜底）</option>
+          {githubTokens.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.id}){t.owner_hint ? ` · ${t.owner_hint}` : ''}</option>)}
         </select></Field>
         <Field label="Beta 发布策略"><select className="sh-select" value={item.beta_mode || 'public'} onChange={(e) => set({ beta_mode: e.target.value as AppItem['beta_mode'] })}>
           <option value="public">公开</option><option value="whitelist">仅白名单</option>

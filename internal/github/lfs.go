@@ -38,8 +38,8 @@ func (g *Client) OpenLFS(ctx context.Context, repo, sha string, size int64) (io.
 	}
 	req.Header.Set("Accept", "application/vnd.git-lfs+json")
 	req.Header.Set("Content-Type", "application/vnd.git-lfs+json")
-	if g.token != "" {
-		req.SetBasicAuth("x-access-token", g.token)
+	if tok := g.tokenFor(ctx); tok != "" {
+		req.SetBasicAuth("x-access-token", tok)
 	}
 	h := *g.http
 	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

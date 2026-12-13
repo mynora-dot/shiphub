@@ -1,7 +1,8 @@
 import { formatBytes, formatTime } from '../lib/utils';
 import type {
   AdminProfile, ApiEnvelope, AppConfiguration, AppItem, BackupSnapshot, ConfigYAML, CrashReportInput, CrashReportItem,
-  DashboardData, DocFileItem, DocFileRef, DocProject, JobType, LocalCacheFile, LoginCredentials, LoginResult, MinimumVersions, Page,
+  DashboardData, DocFileItem, DocFileRef, DocProject, GitHubTokenInput, GitHubTokenItem, GitHubTokenListData, GitHubTokenTestResult,
+  JobType, LocalCacheFile, LoginCredentials, LoginResult, MinimumVersions, Page,
   ProtocolResponse, ReleaseItem, RemoteConfigItem, StoragePolicy, StorageProviderConfig,
   StorageProviderItem, StoreAssetItem, StoreFilters, StoreManifest, SyncJobItem, TOTPSetup, WebhookReceipt, WhitelistEntry,
 } from '../types/shiphub';
@@ -113,12 +114,12 @@ function toApp(dto: AppDTO): AppItem {
 
 export function appConfiguration(item: AppItem): AppConfiguration {
   const {
-    id, name, description, icon, icon_url, enabled, repo, branch, private: privateRepo, platforms,
+    id, name, description, icon, icon_url, enabled, repo, branch, private: privateRepo, github_token_id, platforms,
     channels, assets_repo, assets_branch, storage, auto_oss_threshold_mb, modules, doc_paths,
     updater_adapters, asset_match_rules, min_supported_version, beta_mode,
   } = item;
   return {
-    id, name, description, icon, icon_url, enabled, repo, branch, private: privateRepo, platforms,
+    id, name, description, icon, icon_url, enabled, repo, branch, private: privateRepo, github_token_id: github_token_id || undefined, platforms,
     channels, assets_repo, assets_branch, storage, auto_oss_threshold_mb, modules, doc_paths,
     updater_adapters, asset_match_rules, min_supported_version, beta_mode,
   };
@@ -205,6 +206,12 @@ export const apiClient = {
     }),
   probe: (id: string) => write<{ ok: boolean; latency_ms: number; error: string }>(`/storage/providers/${segment(id)}/test`, 'POST'),
   purge: (objectKey?: string) => write<{ removed: number }>('/storage/local/purge', 'POST', objectKey ? { object_key: objectKey } : {}),
+
+  githubTokens: (signal?: AbortSignal) => read<GitHubTokenListData>('/github-tokens', signal),
+  createGitHubToken: (input: GitHubTokenInput) => write<GitHubTokenItem>('/github-tokens', 'POST', input),
+  updateGitHubToken: (id: string, input: Omit<GitHubTokenInput, 'id'>) => write<GitHubTokenItem>(`/github-tokens/${segment(id)}`, 'PUT', input),
+  deleteGitHubToken: (id: string) => write<{ deleted: string }>(`/github-tokens/${segment(id)}`, 'DELETE'),
+  testGitHubToken: (id: string, repo?: string) => write<GitHubTokenTestResult>(`/github-tokens/${segment(id)}/test`, 'POST', repo ? { repo } : {}),
 
   config: (id: string, signal?: AbortSignal) => read<RemoteConfigItem>(`${app(id)}/config`, signal),
   saveConfig: (id: string, data: Record<string, unknown>) => write<RemoteConfigItem>(`${app(id)}/config`, 'PUT', data),

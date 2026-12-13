@@ -32,6 +32,7 @@ type Service struct {
 	Context   context.Context
 
 	StoreDownload func(context.Context, int64) (Download, error)
+	ResolveToken  func(context.Context, string) (string, error)
 	Retry         func(string)
 	flights       singleflight.Group
 }

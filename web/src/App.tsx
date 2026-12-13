@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Bug, HardDrive, LayoutDashboard, Lock, Moon, Package, Plus, Search, Server, Settings, ShoppingBag, Sliders, Sun } from 'lucide-react';
+import { BookOpen, Bug, HardDrive, KeyRound, LayoutDashboard, Lock, Moon, Package, Plus, Search, Server, Settings, ShoppingBag, Sliders, Sun } from 'lucide-react';
 import { ApiError, apiClient, errorText, sessionExpiredEvent } from './api/client';
 import { useResource } from './api/useResource';
 import {
@@ -14,13 +14,14 @@ import { ResourceNotice } from './components/ui';
 import { LoginForm } from './components/LoginForm';
 import { generateAppsYaml, nowTime } from './lib/utils';
 import type {
-  AdminProfile, AppItem, BackupSnapshot, CrashReportInput, CrashReportItem, DashboardData, DocProject, JobType, NavView,
+  AdminProfile, AppItem, BackupSnapshot, CrashReportInput, CrashReportItem, DashboardData, DocProject, GitHubTokenItem, JobType, NavView,
   Page, StoragePolicy, StorageProviderItem, StoreAssetItem, StoreFilters, SyncJobItem,
 } from './types/shiphub';
 import { AppsView } from './views/AppsView';
 import { BetaCrashView } from './views/BetaCrashView';
 import { DashboardView } from './views/DashboardView';
 import { DocsMcpView } from './views/DocsMcpView';
+import { GitHubTokensView } from './views/GitHubTokensView';
 import { RemoteConfigView } from './views/RemoteConfigView';
 import { StorageView } from './views/StorageView';
 import { StoreView } from './views/StoreView';
@@ -32,6 +33,7 @@ const navigation = [
     { id: 'apps', label: '应用与更新中心', icon: Package },
     { id: 'store', label: '通用资源商店', icon: ShoppingBag },
     { id: 'storage', label: '多驱动 OSS 与缓存', icon: HardDrive },
+    { id: 'tokens', label: 'GitHub 凭证管理', icon: KeyRound },
   ] },
   { title: '治理', items: [
     { id: 'remoteconfig', label: '远程配置 (ETag)', icon: Sliders },
@@ -185,11 +187,13 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
   const [mockCrashes, setMockCrashes] = useState(INITIAL_CRASHES);
   const [mockJobs, setMockJobs] = useState(INITIAL_JOBS);
   const [mockBackups, setMockBackups] = useState(INITIAL_BACKUPS);
+  const [mockTokens, setMockTokens] = useState<GitHubTokenItem[]>([]);
 
   const boot = mock ? null : 'live';
   const dashboard = useResource(boot, apiClient.dashboard);
   const appsResource = useResource(boot, apiClient.apps);
   const storage = useResource(boot, apiClient.storage);
+  const tokensResource = useResource(boot, apiClient.githubTokens);
   const docs = useResource(boot, apiClient.projects);
   const yaml = useResource(boot, apiClient.configYAML);
   const loadJobs = useCallback((signal: AbortSignal) => apiClient.jobs(jobsPage, signal), [jobsPage]);
@@ -200,6 +204,8 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
   const crashes = useResource(mock ? null : JSON.stringify([crashApp, crashPage]), loadCrashes);
 
   const apps = mock ? mockApps : appsResource.data ?? [];
+  const githubTokens = mock ? mockTokens : tokensResource.data?.items ?? [];
+  const envFallbackSet = mock ? false : tokensResource.data?.env_fallback_set ?? false;
   const policy = mock ? mockPolicy : storage.data?.policy;
   const providers = (mock ? mockProviders : storage.data?.providers ?? []).map((provider) => ({ ...provider, ...probes[provider.id] }));
   const cacheFiles = mock ? mockCache : storage.data?.cacheFiles ?? [];
@@ -355,8 +361,8 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
   const activeRelease = drawer?.type === 'app_releases' ? apps.find((app) => app.id === drawer.appId) : undefined;
   const dashboardData = mock ? mockDashboard : dashboard.data;
   const viewResources = {
-    dashboard: [dashboard], apps: [appsResource, storage], store: [store, appsResource], storage: [storage],
-    remoteconfig: [appsResource], beta: [crashes, appsResource], docs: [docs], system: [yaml, jobs, dashboard],
+    dashboard: [dashboard], apps: [appsResource, storage, tokensResource], store: [store, appsResource], storage: [storage],
+    tokens: [tokensResource], remoteconfig: [appsResource], beta: [crashes, appsResource], docs: [docs], system: [yaml, jobs, dashboard],
   }[view];
 
   return <div className="grid grid-cols-1 md:grid-cols-[228px_minmax(0,1fr)] h-screen overflow-hidden">
@@ -407,6 +413,38 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
             notify('已保存存储策略');
           })} onAddProvider={() => setDrawer({ type: 'provider_form', editing: null })} onEditProvider={(editing) => setDrawer({ type: 'provider_form', editing })}
           onTestProvider={(id) => void probe(id)} onRemoveCacheFile={(key) => void purge(key)} onPurgeColdCache={() => void purge()} />}
+        {view === 'tokens' && <GitHubTokensView tokens={githubTokens} envFallbackSet={envFallbackSet} busy={busy}
+          onCreate={async (input) => {
+            if (mock) {
+              setMockTokens((prev) => [{ id: input.id, name: input.name, owner_hint: input.owner_hint, token_hint: 'ghp_••••mock', used_by_apps: [], created_at: nowTime(), updated_at: nowTime() }, ...prev]);
+            } else {
+              await apiClient.createGitHubToken(input);
+              tokensResource.reload();
+            }
+            notify(`已加密保存凭证 ${input.id}`);
+          }}
+          onUpdate={async (id, input) => {
+            if (mock) {
+              setMockTokens((prev) => prev.map((t) => t.id === id ? { ...t, name: input.name, owner_hint: input.owner_hint } : t));
+            } else {
+              await apiClient.updateGitHubToken(id, input);
+              tokensResource.reload();
+            }
+            notify(`已更新凭证 ${id}`);
+          }}
+          onDelete={async (id) => {
+            if (mock) {
+              setMockTokens((prev) => prev.filter((t) => t.id !== id));
+            } else {
+              await apiClient.deleteGitHubToken(id);
+              tokensResource.reload();
+            }
+            notify(`已删除凭证 ${id}`);
+          }}
+          onTest={async (id, repo) => {
+            if (mock) return { ok: true, latency_ms: 42, target: repo || 'mock-user' };
+            return apiClient.testGitHubToken(id, repo);
+          }} />}
         {view === 'remoteconfig' && <RemoteConfigView apps={apps} configs={mock ? mockConfigs : {}} mock={mock} onSaveConfig={async (id, data) => {
           if (!mock) return apiClient.saveConfig(id, data);
           const version = (mockConfigs[id]?.version ?? 0) + 1;
@@ -437,12 +475,12 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
           }} onSync={(kind) => void sync('all', kind)} onRunBackup={() => void backup()} onPage={setJobsPage} />}
       </main>
     </div>
-    {drawer?.type === 'app_form' && <AppFormDrawer editing={drawer.editing} providers={providers} onClose={close}
+    {drawer?.type === 'app_form' && <AppFormDrawer editing={drawer.editing} providers={providers} githubTokens={githubTokens} onClose={close}
       onSave={async (item, edit) => {
         if (mock) {
           if (!edit && mockApps.some((app) => app.id === item.id)) throw new Error('应用 ID 已存在。');
           setMockApps((current) => edit ? current.map((app) => app.id === item.id ? item : app) : [...current, item]);
-        } else { await apiClient.saveApp(item, edit); refreshConfig(); }
+        } else { await apiClient.saveApp(item, edit); refreshConfig(); tokensResource.reload(); }
         notify(edit ? `已保存 ${item.id}` : `已新增 ${item.id}`); close();
       }} onToggleEnabled={async (id) => {
         const app = apps.find((item) => item.id === id);

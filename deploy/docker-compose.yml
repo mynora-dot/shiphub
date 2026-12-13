@@ -13,7 +13,7 @@ services:
       SHIPHUB_CONFIG_PATH: /app/config/apps.yaml
       SHIPHUB_DEV: "false"
       SHIPHUB_PUBLIC_URL: https://${SHIPHUB_DOMAIN:-hub.yourdomain.com}
-      SHIPHUB_TRUSTED_PROXIES: 172.30.82.2/32
+      SHIPHUB_TRUSTED_PROXIES: 172.30.82.10/32
       TZ: ${TZ:-Asia/Hong_Kong}
     volumes:
       - ../data:/app/data
@@ -40,7 +40,7 @@ services:
       - caddy_config:/config
     networks:
       shiphub:
-        ipv4_address: 172.30.82.2
+        ipv4_address: 172.30.82.10
 
   backup:
     image: shiphub:local

@@ -16,6 +16,7 @@ import (
 	"shiphub/internal/crash"
 	"shiphub/internal/db"
 	"shiphub/internal/docs"
+	"shiphub/internal/github"
 	"shiphub/internal/mcp"
 	"shiphub/internal/remoteconfig"
 	"shiphub/internal/scheduler"
@@ -37,6 +38,7 @@ type Server struct {
 	Backup       *backup.Service
 	Updates      *update.Service
 	Docs         *docs.Service
+	GitHub       *github.Client
 	MCP          *mcp.Server
 	Jobs         *scheduler.Scheduler
 	Metrics      *db.Metrics
@@ -99,6 +101,11 @@ func (s *Server) Router() (*gin.Engine, error) {
 	admin.POST("/storage/providers", s.storageProvider)
 	admin.POST("/storage/providers/:provider/test", s.storageTest)
 	admin.POST("/storage/local/purge", s.purgeCache)
+	admin.GET("/github-tokens", s.githubTokens)
+	admin.POST("/github-tokens", s.createGitHubToken)
+	admin.PUT("/github-tokens/:token_id", s.updateGitHubToken)
+	admin.DELETE("/github-tokens/:token_id", s.deleteGitHubToken)
+	admin.POST("/github-tokens/:token_id/test", s.testGitHubToken)
 	admin.GET("/docs/projects", s.docProjects)
 	admin.GET("/docs/search", s.docSearch)
 	admin.GET("/docs/content", s.docContent)

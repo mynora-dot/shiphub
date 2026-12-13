@@ -38,6 +38,11 @@ func (s *Server) addApp(c *gin.Context) {
 		if _, ok := cfg.App(app.ID); ok {
 			return errDuplicateApp
 		}
+		if app.GitHubTokenID != "" {
+			if _, err := s.DB.GetGitHubToken(c.Request.Context(), app.GitHubTokenID); err != nil {
+				return errors.New("github_token_id: token not found")
+			}
+		}
 		if err := s.saveAppIcon(c.Request.Context(), cfg, in); err != nil {
 			return err
 		}
@@ -69,6 +74,11 @@ func (s *Server) editApp(c *gin.Context) {
 			}
 			if cfg.Apps[i].ID != id {
 				return errors.New("application ID cannot be changed")
+			}
+			if cfg.Apps[i].GitHubTokenID != "" {
+				if _, err := s.DB.GetGitHubToken(c.Request.Context(), cfg.Apps[i].GitHubTokenID); err != nil {
+					return errors.New("github_token_id: token not found")
+				}
 			}
 			return s.saveAppIcon(c.Request.Context(), cfg, in)
 		}

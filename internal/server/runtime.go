@@ -90,7 +90,8 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 	r.Config = cfg
 	r.updates = &update.Service{DB: database, Config: cfg.Get, Storage: stores, GitHub: gh,
 		Signer: token.New(env.HMACSecret, nil), Metrics: r.metrics, PublicURL: env.PublicURL, Context: ctx,
-		Retry: func(id string) { r.enqueue(ctx, api.Tasks(cfg.Get(), id, "release", "cron")) }}
+		ResolveToken: func(c context.Context, tokenID string) (string, error) { return r.resolveToken(c, env, tokenID) },
+		Retry:        func(id string) { r.enqueue(ctx, api.Tasks(cfg.Get(), id, "release", "cron")) }}
 	r.docs = &docs.Service{DB: database, Config: cfg.Get, GitHub: gh}
 	r.store = &store.Service{DB: database, Config: cfg.Get, GitHub: gh, Storage: stores, PublicURL: env.PublicURL, Link: r.updates.Link}
 	r.updates.StoreDownload = r.store.Download
@@ -103,7 +104,7 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 	r.api = &api.Server{
 		Options: api.Options{Dev: env.Dev, TrustedProxies: env.TrustedProxies, Logger: log, Health: r.health},
 		Env:     env, Config: cfg, DB: database, Storage: stores, Updates: r.updates, Docs: r.docs, Store: r.store,
-		MCP: mcpServer, Jobs: jobs, Metrics: r.metrics, Crashes: crash.Service{DB: database},
+		GitHub: gh, MCP: mcpServer, Jobs: jobs, Metrics: r.metrics, Crashes: crash.Service{DB: database},
 		RemoteConfig: remoteconfig.Service{DB: database},
 		Backup:       backupService,
 	}
@@ -112,7 +113,7 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 		return nil, err
 	}
 	r.Handler = handler
-	jobs.Run = r.sync
+	jobs.Run = func(c context.Context, task scheduler.Task) (string, error) { return r.sync(c, env, task) }
 	if err := cfg.Watch(ctx, func(err error) { log.Error("apps.yaml reload failed", "error", err) }); err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func (r *Runtime) configChanged(ctx context.Context, before, after *config.Confi
 	for _, app := range after.Apps {
 		old, exists := before.App(app.ID)
 		if app.Active() && (!exists || !old.Active() || policyChanged || old.Repo != app.Repo ||
-			old.Branch != app.Branch || old.Private != app.Private || old.AssetsBranch != app.AssetsBranch ||
+			old.Branch != app.Branch || old.Private != app.Private || old.GitHubTokenID != app.GitHubTokenID || old.AssetsBranch != app.AssetsBranch ||
 			old.AssetsRepo != app.AssetsRepo || old.Storage != app.Storage || !reflect.DeepEqual(old.AutoOSSThresholdMB, app.AutoOSSThresholdMB) ||
 			*old.Modules != *app.Modules || old.UpdaterAdapters != app.UpdaterAdapters || !reflect.DeepEqual(old.DocPaths, app.DocPaths) ||
 			!reflect.DeepEqual(old.Platforms, app.Platforms) || !reflect.DeepEqual(old.AssetMatchRules, app.AssetMatchRules)) {
@@ -208,25 +209,55 @@ func (r *Runtime) maintenance(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (r *Runtime) sync(ctx context.Context, task scheduler.Task) (string, error) {
+func (r *Runtime) resolveToken(ctx context.Context, env config.Env, tokenID string) (string, error) {
+	if strings.TrimSpace(tokenID) == "" {
+		return env.GitHubToken, nil
+	}
+	rec, err := r.DB.GetGitHubToken(ctx, tokenID)
+	if err != nil {
+		return "", err
+	}
+	return db.DecryptGitHubToken(env.HMACSecret, rec.ID, rec.TokenEnc)
+}
+
+func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task) (string, error) {
 	cfg := r.Config.Get()
 	matches := func(repo string) bool { return task.Repo == "" || strings.EqualFold(repo, task.Repo) }
+	withToken := func(base context.Context, tokenID string) (context.Context, error) {
+		tok, err := r.resolveToken(base, env, tokenID)
+		if err != nil {
+			return base, err
+		}
+		return github.WithToken(base, tok), nil
+	}
 	if task.Target == "global" {
 		if cfg.GlobalDocs.Enabled && matches(cfg.GlobalDocs.Repo) {
-			return r.docs.Sync(ctx, task.Target, cfg.GlobalDocs)
+			tctx, err := withToken(ctx, cfg.GlobalDocs.GitHubTokenID)
+			if err != nil {
+				return "", err
+			}
+			return r.docs.Sync(tctx, task.Target, cfg.GlobalDocs)
 		}
 		return "global docs disabled or source changed", nil
 	}
 	if task.Target == "shared_assets" {
 		source := cfg.SharedAssetsRepo
 		if source.Enabled && matches(source.Repo) {
-			return r.store.Sync(ctx, cfg, "shared", source, config.App{})
+			tctx, err := withToken(ctx, source.GitHubTokenID)
+			if err != nil {
+				return "", err
+			}
+			return r.store.Sync(tctx, cfg, "shared", source, config.App{})
 		}
 		return "shared asset registry disabled or source changed", nil
 	}
 	app, ok := cfg.App(task.Target)
 	if !ok || !app.Active() {
 		return "app disabled or removed", nil
+	}
+	appCtx, err := withToken(ctx, app.GitHubTokenID)
+	if err != nil {
+		return "", err
 	}
 	var summaries []string
 	var result error
@@ -237,10 +268,10 @@ func (r *Runtime) sync(ctx context.Context, task scheduler.Task) (string, error)
 		result = errors.Join(result, e)
 	}
 	if (task.Kind == "full" || task.Kind == "release") && app.Modules.Updates && matches(app.Repo) {
-		add(r.updates.Sync(ctx, cfg, app, task.ReleaseID, task.Action))
+		add(r.updates.Sync(appCtx, cfg, app, task.ReleaseID, task.Action))
 	}
 	if (task.Kind == "full" || task.Kind == "docs") && app.Modules.Docs && matches(app.Repo) {
-		summary, err := r.docs.Sync(ctx, app.ID, app.MainRepo())
+		summary, err := r.docs.Sync(appCtx, app.ID, app.MainRepo())
 		add(summary, err)
 		if err == nil {
 			_, err := r.DB.Write.ExecContext(ctx, `UPDATE apps SET last_docs_sync_at=CURRENT_TIMESTAMP WHERE id=? AND repo=? COLLATE NOCASE`, app.ID, app.Repo)
@@ -248,8 +279,8 @@ func (r *Runtime) sync(ctx context.Context, task scheduler.Task) (string, error)
 		}
 	}
 	if (task.Kind == "full" || task.Kind == "store_assets") && app.Modules.Store && app.AssetsRepo != "" && matches(app.AssetsRepo) {
-		add(r.store.Sync(ctx, cfg, app.ID, config.Repository{
-			Enabled: true, Repo: app.AssetsRepo, Branch: app.AssetsBranch, Private: app.Private,
+		add(r.store.Sync(appCtx, cfg, app.ID, config.Repository{
+			Enabled: true, Repo: app.AssetsRepo, Branch: app.AssetsBranch, Private: app.Private, GitHubTokenID: app.GitHubTokenID,
 		}, app))
 	}
 	return scheduler.Summaries(summaries), result

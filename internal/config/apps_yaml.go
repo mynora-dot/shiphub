@@ -58,11 +58,12 @@ func (p Provider) TTL() time.Duration {
 }
 
 type Repository struct {
-	Enabled  bool     `yaml:"enabled" json:"enabled"`
-	Repo     string   `yaml:"repo" json:"repo"`
-	Branch   string   `yaml:"branch,omitempty" json:"branch,omitempty"`
-	Private  bool     `yaml:"private" json:"private"`
-	DocPaths []string `yaml:"doc_paths,omitempty" json:"doc_paths,omitempty"`
+	Enabled       bool     `yaml:"enabled" json:"enabled"`
+	Repo          string   `yaml:"repo" json:"repo"`
+	Branch        string   `yaml:"branch,omitempty" json:"branch,omitempty"`
+	Private       bool     `yaml:"private" json:"private"`
+	GitHubTokenID string   `yaml:"github_token_id,omitempty" json:"github_token_id,omitempty"`
+	DocPaths      []string `yaml:"doc_paths,omitempty" json:"doc_paths,omitempty"`
 }
 
 type App struct {
@@ -75,6 +76,7 @@ type App struct {
 	Repo               string            `yaml:"repo" json:"repo"`
 	Branch             string            `yaml:"branch,omitempty" json:"branch"`
 	Private            bool              `yaml:"private" json:"private"`
+	GitHubTokenID      string            `yaml:"github_token_id,omitempty" json:"github_token_id,omitempty"`
 	Platforms          []string          `yaml:"platforms" json:"platforms"`
 	Channels           []string          `yaml:"channels" json:"channels"`
 	AssetsRepo         string            `yaml:"assets_repo,omitempty" json:"assets_repo"`
@@ -112,7 +114,7 @@ type MatchRule struct {
 func (a App) Active() bool { return a.Enabled == nil || *a.Enabled }
 
 func (a App) MainRepo() Repository {
-	return Repository{Enabled: a.Active(), Repo: a.Repo, Branch: a.Branch, Private: a.Private, DocPaths: a.DocPaths}
+	return Repository{Enabled: a.Active(), Repo: a.Repo, Branch: a.Branch, Private: a.Private, GitHubTokenID: a.GitHubTokenID, DocPaths: a.DocPaths}
 }
 
 func (c *Config) App(id string) (App, bool) {
@@ -296,6 +298,9 @@ func (c *Config) Validate() error {
 			if err := validateRepo(&source, field+".assets_repo"); err != nil {
 				return err
 			}
+		}
+		if a.GitHubTokenID != "" && !ID(a.GitHubTokenID) {
+			return fmt.Errorf("%s.github_token_id: invalid token id", field)
 		}
 		if a.IconURL != "" && !Path(strings.TrimPrefix(a.IconURL, "/")) && !validURL(a.IconURL) {
 			return fmt.Errorf("%s.icon_url: invalid URL or relative path", field)

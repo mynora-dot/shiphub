@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"shiphub/internal/github"
 	"shiphub/internal/storage"
 )
 
@@ -87,6 +88,17 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, signed string) e
 		}
 		ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 		defer cancel()
+		if s.ResolveToken != nil {
+			var tokenID string
+			if asset.AppID == "*" {
+				tokenID = cfg.SharedAssetsRepo.GitHubTokenID
+			} else if app, ok := cfg.App(asset.AppID); ok {
+				tokenID = app.GitHubTokenID
+			}
+			if tok, err := s.ResolveToken(ctx, tokenID); err == nil && tok != "" {
+				ctx = github.WithToken(ctx, tok)
+			}
+		}
 		src, err := asset.Open(ctx)
 		if err != nil {
 			return nil, err

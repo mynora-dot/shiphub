@@ -3,7 +3,9 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,8 +90,74 @@ func apiError(resp *http.Response) error {
 	return &APIError{Status: resp.StatusCode, Code: code}
 }
 
+type tokenCtxKey struct{}
+
+// WithToken overrides the GitHub bearer token for requests made with ctx.
+func WithToken(ctx context.Context, token string) context.Context {
+	if token == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, tokenCtxKey{}, token)
+}
+
+func (g *Client) tokenFor(ctx context.Context) string {
+	if ctx != nil {
+		if tok, ok := ctx.Value(tokenCtxKey{}).(string); ok && tok != "" {
+			return tok
+		}
+	}
+	return g.token
+}
+
+func (g *Client) cacheKey(ctx context.Context, endpoint string) string {
+	tok := g.tokenFor(ctx)
+	if tok == "" {
+		return "anon:" + endpoint
+	}
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:8]) + ":" + endpoint
+}
+
+func (g *Client) VerifyToken(ctx context.Context, token, repo string) (string, error) {
+	reqCtx := WithToken(ctx, token)
+	repo = strings.TrimSpace(repo)
+	if repo != "" {
+		resp, err := g.get(reqCtx, "/repos/"+repo, "application/vnd.github+json", "")
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		body, err := readBounded(resp.Body, 256<<10)
+		if err != nil {
+			return "", err
+		}
+		var info Repository
+		if err := json.Unmarshal(body, &info); err != nil {
+			return "", errors.New("invalid GitHub API JSON")
+		}
+		return info.FullName, nil
+	}
+	var user struct {
+		Login string `json:"login"`
+	}
+	resp, err := g.get(reqCtx, "/user", "application/vnd.github+json", "")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := readBounded(resp.Body, 256<<10)
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(body, &user); err != nil {
+		return "", errors.New("invalid GitHub API JSON")
+	}
+	return user.Login, nil
+}
+
 func (g *Client) get(ctx context.Context, endpoint, accept, etag string) (*http.Response, error) {
 	address := strings.TrimSuffix(g.base.String(), "/") + endpoint
+	tok := g.tokenFor(ctx)
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
@@ -98,8 +166,8 @@ func (g *Client) get(ctx context.Context, endpoint, accept, etag string) (*http.
 		req.Header.Set("Accept", accept)
 		req.Header.Set("User-Agent", "ShipHub")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		if g.token != "" {
-			req.Header.Set("Authorization", "Bearer "+g.token)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 		if etag != "" {
 			req.Header.Set("If-None-Match", etag)
@@ -143,8 +211,9 @@ func safeNetworkError(ctx context.Context) error {
 }
 
 func (g *Client) metadata(ctx context.Context, endpoint string, out any) error {
+	key := g.cacheKey(ctx, endpoint)
 	g.mu.Lock()
-	old := g.cache[endpoint]
+	old := g.cache[key]
 	g.mu.Unlock()
 	resp, err := g.get(ctx, endpoint, "application/vnd.github+json", old.etag)
 	if err != nil {
@@ -167,8 +236,8 @@ func (g *Client) metadata(ctx context.Context, endpoint string, out any) error {
 			g.cache = make(map[string]cachedResponse)
 			g.bytes = 0
 		}
-		g.bytes += len(body) - len(g.cache[endpoint].body)
-		g.cache[endpoint] = cachedResponse{etag, body}
+		g.bytes += len(body) - len(g.cache[key].body)
+		g.cache[key] = cachedResponse{etag, body}
 		g.mu.Unlock()
 	}
 	return nil

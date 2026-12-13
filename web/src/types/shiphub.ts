@@ -108,6 +108,36 @@ export interface UpdaterAdapters {
 
 export type MinimumVersions = Partial<Record<Platform, string>>;
 
+export interface GitHubTokenItem {
+  id: string;
+  name: string;
+  owner_hint: string;
+  token_hint: string;
+  used_by_apps: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GitHubTokenInput {
+  id: string;
+  name: string;
+  owner_hint: string;
+  token: string;
+}
+
+export interface GitHubTokenListData {
+  items: GitHubTokenItem[];
+  env_fallback_set: boolean;
+}
+
+export interface GitHubTokenTestResult {
+  ok: boolean;
+  latency_ms: number;
+  target?: string;
+  error?: string;
+  error_code?: string;
+}
+
 export interface AppConfiguration {
   id: string;
   name: string;
@@ -118,6 +148,7 @@ export interface AppConfiguration {
   repo: string;
   branch?: string;
   private: boolean;
+  github_token_id?: string;
   platforms: Platform[];
   channels?: Channel[];
   assets_repo: string;
@@ -323,6 +354,7 @@ export type NavView =
   | 'apps'
   | 'store'
   | 'storage'
+  | 'tokens'
   | 'remoteconfig'
   | 'beta'
   | 'docs'
