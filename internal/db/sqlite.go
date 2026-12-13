@@ -103,12 +103,13 @@ func (d *DB) ReconcileApps(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO apps
-			(id,name,description,icon,icon_url,repo,is_private,storage_provider,enabled,min_supported_json)
-			VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+			(id,name,description,icon,icon_url,repo,is_private,storage_provider,enabled,min_supported_json,keep_latest_only)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name,description=excluded.description,icon=excluded.icon,icon_url=excluded.icon_url,
 			repo=excluded.repo,is_private=excluded.is_private,storage_provider=excluded.storage_provider,
-			enabled=excluded.enabled,min_supported_json=excluded.min_supported_json,updated_at=CURRENT_TIMESTAMP`,
-			a.ID, a.Name, a.Description, a.Icon, a.IconURL, a.Repo, a.Private, a.Storage, a.Active(), string(versions)); err != nil {
+			enabled=excluded.enabled,min_supported_json=excluded.min_supported_json,
+			keep_latest_only=excluded.keep_latest_only,updated_at=CURRENT_TIMESTAMP`,
+			a.ID, a.Name, a.Description, a.Icon, a.IconURL, a.Repo, a.Private, a.Storage, a.Active(), string(versions), a.KeepLatestOnly); err != nil {
 			return fmt.Errorf("mirror app %s: %w", a.ID, err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO remote_configs(app_id,etag) VALUES (?,?)`, a.ID, EmptyConfigETag); err != nil {

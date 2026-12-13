@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"shiphub/internal/config"
 	"shiphub/internal/github"
 	"shiphub/internal/storage"
@@ -25,15 +27,26 @@ type releaseAsset struct {
 	ProviderRevision                                  string
 }
 
+type syncRelease struct {
+	github.Release
+	version *semver.Version
+	channel string
+}
+
 func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, releaseID int64, action string) (string, error) {
-	if releaseID > 0 && (action == "deleted" || action == "unpublished") {
+	removed := releaseID > 0 && (action == "deleted" || action == "unpublished")
+	if removed {
 		_, err := s.DB.Write.ExecContext(ctx, `UPDATE releases SET status='yanked',upstream_yanked=1
 			WHERE app_id=? AND github_release_id=? AND EXISTS (SELECT 1 FROM apps WHERE id=? AND repo=? COLLATE NOCASE)`,
 			app.ID, releaseID, app.ID, app.Repo)
-		return "Release yanked", err
+		if err != nil || !app.KeepLatestOnly {
+			return "Release yanked", err
+		}
 	}
+	// The full release list also supplies a fallback when a retained release is removed.
+	full := releaseID == 0 || app.KeepLatestOnly
 	var releases []github.Release
-	if releaseID > 0 {
+	if !full {
 		r, err := s.GitHub.Release(ctx, app.Repo, releaseID)
 		if err != nil {
 			return "", err
@@ -47,7 +60,6 @@ func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, 
 		}
 	}
 
-	seen := make(map[int64]bool)
 	// Import recent releases on a new installation, and continue reconciling every imported release.
 	known, err := s.knownReleases(ctx, app)
 	if err != nil {
@@ -57,44 +69,73 @@ func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, 
 	if err != nil {
 		return "", err
 	}
-	var imported int
-	var report error
+	seen := make(map[int64]bool, len(releases))
+	candidates := make([]syncRelease, 0, len(releases))
 	for _, r := range releases {
+		if app.KeepLatestOnly && (r.Draft || removed && r.ID == releaseID) {
+			continue
+		}
 		seen[r.ID] = true
 		version, vErr := config.Version(r.Tag)
 		if r.ID <= 0 || vErr != nil || !storage.ValidKey(r.Tag) || strings.Contains(r.Tag, "/") {
 			continue
 		}
-		if releaseID == 0 && imported >= 20 && !known[r.ID] {
+		channel := "stable"
+		if r.Prerelease || version.Prerelease() != "" {
+			channel = "beta"
+		}
+		candidates = append(candidates, syncRelease{r, version, channel})
+	}
+	if app.KeepLatestOnly {
+		slices.SortStableFunc(candidates, func(a, b syncRelease) int {
+			if order := b.version.Compare(a.version); order != 0 {
+				return order
+			}
+			return cmp.Compare(b.ID, a.ID)
+		})
+	}
+	var imported int
+	var report error
+	retained := make(map[string]int64)
+	for _, r := range candidates {
+		adminYanked, alreadyImported := known[r.ID]
+		if app.KeepLatestOnly && (adminYanked || retained[r.channel] != 0) {
+			continue
+		}
+		if full && !app.KeepLatestOnly && imported >= 20 && !alreadyImported {
 			continue
 		}
 		var assets []releaseAsset
 		if !r.Draft {
 			var transferErr error
-			assets, transferErr = s.releaseAssets(ctx, cfg, local, app, r)
+			assets, transferErr = s.releaseAssets(ctx, cfg, local, app, r.Release)
 			if transferErr != nil {
 				report = errors.Join(report, fmt.Errorf("release %d: %w", r.ID, transferErr))
 			}
 		}
-		channel := "stable"
-		if r.Prerelease || version.Prerelease() != "" {
-			channel = "beta"
+		if app.KeepLatestOnly && len(assets) == 0 {
+			continue
 		}
-		if err := s.saveRelease(ctx, app, r, version.String(), channel, assets); err != nil {
+		if err := s.saveRelease(ctx, app, r.Release, r.version.String(), r.channel, assets); err != nil {
 			return "", errors.Join(report, err)
 		}
+		retained[r.channel] = r.ID
 		imported++
 	}
-	if releaseID == 0 {
+	if full {
 		for id := range known {
 			if !seen[id] {
 				if _, err := s.DB.Write.ExecContext(ctx, `UPDATE releases SET status='yanked',upstream_yanked=1
-					WHERE app_id=? AND github_release_id=? AND EXISTS(SELECT 1 FROM apps WHERE id=? AND repo=? COLLATE NOCASE)`,
+					WHERE app_id=? AND github_release_id=? AND upstream_yanked=0
+					AND EXISTS(SELECT 1 FROM apps WHERE id=? AND repo=? COLLATE NOCASE)`,
 					app.ID, id, app.ID, app.Repo); err != nil {
 					return "", errors.Join(report, err)
 				}
 			}
 		}
+	}
+	if report == nil && app.KeepLatestOnly {
+		report = s.pruneReleases(ctx, cfg, local, app, retained["stable"], retained["beta"])
 	}
 	if report == nil {
 		_, err = s.DB.Write.ExecContext(ctx, `UPDATE apps SET last_release_sync_at=CURRENT_TIMESTAMP WHERE id=? AND repo=? COLLATE NOCASE`, app.ID, app.Repo)
@@ -103,20 +144,21 @@ func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, 
 }
 
 func (s *Service) knownReleases(ctx context.Context, app config.App) (map[int64]bool, error) {
-	rows, err := s.DB.Read.QueryContext(ctx, `SELECT github_release_id FROM releases WHERE app_id=?`, app.ID)
+	rows, err := s.DB.Read.QueryContext(ctx, `SELECT github_release_id,admin_yanked FROM releases WHERE app_id=?`, app.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	ids := make(map[int64]bool)
+	adminYanked := make(map[int64]bool)
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var yanked bool
+		if err := rows.Scan(&id, &yanked); err != nil {
 			return nil, err
 		}
-		ids[id] = true
+		adminYanked[id] = yanked
 	}
-	return ids, rows.Err()
+	return adminYanked, rows.Err()
 }
 
 func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *storage.Local, app config.App, r github.Release) ([]releaseAsset, error) {
@@ -185,7 +227,7 @@ func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *s
 	var prior storage.Digests
 	err := s.DB.Read.QueryRowContext(ctx, `SELECT ra.sha256,ra.sha512,ra.sync_status,ra.storage_provider,ra.provider_revision
 		FROM release_assets ra JOIN releases r ON r.id=ra.release_id
-		WHERE r.app_id=? AND r.github_release_id=? AND ra.github_asset_id=? AND ra.source_revision=?`,
+		WHERE r.app_id=? AND r.github_release_id=? AND ra.github_asset_id=? AND ra.source_revision=? AND r.retention_pruned=0`,
 		app.ID, r.ID, a.ID, a.Revision).Scan(&prior.SHA256, &prior.SHA512, &status, &provider, &providerRevision)
 	if err != nil && err != sql.ErrNoRows {
 		return err
@@ -283,7 +325,7 @@ func (s *Service) saveRelease(ctx context.Context, app config.App, r github.Rele
 	if err := tx.QueryRowContext(ctx, `INSERT INTO releases(app_id,github_release_id,tag_name,version,channel,title,changelog,status,is_prerelease,published_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app_id,github_release_id) DO UPDATE SET
 		tag_name=excluded.tag_name,version=excluded.version,channel=excluded.channel,title=excluded.title,changelog=excluded.changelog,
-		status=CASE WHEN releases.admin_yanked=1 THEN 'yanked' ELSE excluded.status END, upstream_yanked=0,
+		status=CASE WHEN releases.admin_yanked=1 THEN 'yanked' ELSE excluded.status END, upstream_yanked=0, retention_pruned=0,
 		is_prerelease=excluded.is_prerelease,published_at=excluded.published_at,synced_at=CURRENT_TIMESTAMP RETURNING id`,
 		app.ID, r.ID, r.Tag, version, channel, r.Name, r.Body, status, channel == "beta", published.UTC()).Scan(&id); err != nil {
 		return err

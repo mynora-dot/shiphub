@@ -110,9 +110,22 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, signed string) e
 		}
 		hashes, err := storage.Receive(ctx, local, asset.Key, src, asset.Size, asset.SHA256, target)
 		if err == nil && claims.Kind == "release" {
-			_, _ = s.DB.Write.ExecContext(ctx, `UPDATE release_assets SET sha512=?,
+			result, writeErr := s.DB.Write.ExecContext(ctx, `UPDATE release_assets SET sha512=?,
 				sync_status=CASE WHEN storage_provider='local' THEN 'synced' ELSE sync_status END
-				WHERE id=? AND source_revision=?`, hashes.SHA512, claims.ID, claims.Revision)
+				WHERE id=? AND source_revision=? AND EXISTS(SELECT 1 FROM releases r
+					WHERE r.id=release_assets.release_id AND r.retention_pruned=0)`, hashes.SHA512, claims.ID, claims.Revision)
+			if writeErr == nil {
+				if changed, err := result.RowsAffected(); err == nil && changed == 0 {
+					// A download already in progress can finish after its release was retired.
+					var referenced bool
+					if err := s.DB.Read.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_assets a
+						JOIN releases r ON r.id=a.release_id WHERE r.app_id=? AND a.object_key=? AND r.retention_pruned=0)`,
+						asset.AppID, asset.Key).Scan(&referenced); err == nil && !referenced {
+						_ = local.DeleteObject(ctx, asset.Key)
+					}
+					return nil, nil
+				}
+			}
 			if asset.Storage != "local" && asset.Status != "synced" && s.Retry != nil {
 				s.Retry(asset.AppID)
 			}

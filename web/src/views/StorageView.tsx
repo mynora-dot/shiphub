@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Trash2, Zap } from 'lucide-react';
-import { Pill } from '../components/ui';
+import { ConfirmDialog, Pill } from '../components/ui';
 import { formatBytes } from '../lib/utils';
 import type { AppItem, LocalCacheFile, StoragePolicy, StorageProviderItem } from '../types/shiphub';
 
@@ -27,6 +27,9 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
   const [fallbackInput, setFallbackInput] = useState<string>();
   const [simAppId, setSimAppId] = useState('');
   const [simSize, setSimSize] = useState(45);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<void> | void;
+  } | null>(null);
   const fallback = fallbackInput ?? policy.default_large_storage;
   const dirty = thresholdInput !== undefined || cacheLimitInput !== undefined || fallbackInput !== undefined;
   const simApp = apps.find((app) => app.id === simAppId) ?? apps[0];
@@ -37,17 +40,24 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
   return (
     <div className="flex flex-col gap-3.5">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        <form className="sh-card flex flex-col gap-3" onSubmit={async (event) => {
+        <form className="sh-card flex flex-col gap-3" onSubmit={(event) => {
           event.preventDefault();
           const patch: Partial<StoragePolicy> = {};
           if (thresholdInput !== undefined) patch.auto_oss_threshold_mb = Number(thresholdInput);
           if (cacheLimitInput !== undefined) patch.local_cache_max_mb = Number(cacheLimitInput);
           if (fallbackInput !== undefined) patch.default_large_storage = fallbackInput;
-          if (await onUpdatePolicy(patch)) {
-            setThresholdInput(undefined);
-            setCacheLimitInput(undefined);
-            setFallbackInput(undefined);
-          }
+          setPendingConfirm({
+            title: '确认修改全局存储分流策略？',
+            description: '修改后会立即回写 apps.yaml 并热重载分流阈值、兜底驱动和本地缓存上限。',
+            confirmText: '确认保存策略',
+            action: async () => {
+              if (await onUpdatePolicy(patch)) {
+                setThresholdInput(undefined);
+                setCacheLimitInput(undefined);
+                setFallbackInput(undefined);
+              }
+            },
+          });
         }}>
           <div className="flex items-center justify-between gap-2">
             <div className="font-semibold text-sm">全局双层分流策略</div>
@@ -119,14 +129,43 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
       <div className="sh-card">
         <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
           <div className="font-semibold text-sm">本地磁盘缓存（按最后访问排序）</div>
-          <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={busy} onClick={onPurgeColdCache}><Trash2 size={12} /> 清理冷缓存</button>
+          <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={busy} onClick={() => setPendingConfirm({
+            title: '确认一键清理本地冷缓存？',
+            description: '将按 LRU 清理未受保护的本地缓存文件（图标与活跃商店包会自动保留）。',
+            confirmText: '确认清理',
+            danger: true,
+            action: () => onPurgeColdCache(),
+          })}><Trash2 size={12} /> 清理冷缓存</button>
         </div>
         {cacheFiles.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>本地缓存为空</p>}
         {cacheFiles.map((file) => <div key={file.key} className="border-b py-2 flex items-center gap-2 flex-wrap text-xs" style={{ borderColor: 'var(--border)' }}>
           <span className="flex-1 font-mono break-all">{file.key}</span><span>{formatBytes(Math.round(file.size_mb * MiB))}</span><span>{file.last_access}</span>
-          {file.protected || file.kind === 'icon' ? <Pill>保留</Pill> : <button className="sh-btn sh-btn-sm" disabled={busy} onClick={() => onRemoveCacheFile(file.key)}>清理</button>}
+          {file.protected || file.kind === 'icon' ? <Pill>保留</Pill> : <button className="sh-btn sh-btn-sm" disabled={busy} onClick={() => setPendingConfirm({
+            title: '确认清理此本地缓存文件？',
+            description: `将从本地磁盘删除 ${file.key}，下次下载时会重新从上游拉取缓存。`,
+            confirmText: '确认清理',
+            danger: true,
+            action: () => onRemoveCacheFile(file.key),
+          })}>清理</button>}
         </div>)}
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmText={pendingConfirm?.confirmText}
+        danger={pendingConfirm?.danger}
+        busy={busy}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const act = pendingConfirm?.action;
+          if (!act) return;
+          void (async () => {
+            await act();
+            setPendingConfirm(null);
+          })();
+        }}
+      />
     </div>
   );
 }

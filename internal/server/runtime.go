@@ -185,6 +185,8 @@ func (r *Runtime) configChanged(ctx context.Context, before, after *config.Confi
 			*old.Modules != *app.Modules || old.UpdaterAdapters != app.UpdaterAdapters || !reflect.DeepEqual(old.DocPaths, app.DocPaths) ||
 			!reflect.DeepEqual(old.Platforms, app.Platforms) || !reflect.DeepEqual(old.AssetMatchRules, app.AssetMatchRules)) {
 			tasks = append(tasks, scheduler.Task{Target: app.ID, Kind: "full", Trigger: "config_add"})
+		} else if app.Active() && app.Modules.Updates && old.KeepLatestOnly != app.KeepLatestOnly {
+			tasks = append(tasks, scheduler.Task{Target: app.ID, Kind: "release", Trigger: "config_add"})
 		}
 	}
 	if after.GlobalDocs.Enabled && !reflect.DeepEqual(before.GlobalDocs, after.GlobalDocs) {

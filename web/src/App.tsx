@@ -444,8 +444,8 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
           onTest={async (id, repo) => {
             if (mock) return { ok: true, latency_ms: 42, target: repo || 'mock-user' };
             return apiClient.testGitHubToken(id, repo);
-          }} />}
-        {view === 'remoteconfig' && <RemoteConfigView apps={apps} configs={mock ? mockConfigs : {}} mock={mock} onSaveConfig={async (id, data) => {
+          }} onNotify={notify} />}
+        {view === 'remoteconfig' && <RemoteConfigView apps={apps} configs={mock ? mockConfigs : {}} mock={mock} onNotify={notify} onSaveConfig={async (id, data) => {
           if (!mock) return apiClient.saveConfig(id, data);
           const version = (mockConfigs[id]?.version ?? 0) + 1;
           const item = { app_id: id, version, etag: `"rc-${id}-v${version}"`, updated_at: nowTime(), data };
@@ -470,8 +470,16 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
           profile={profile} onProfileChange={onProfileChange}
           backups={mock ? mockBackups : latest ? [latest] : []} jobs={mock ? mockPage(mockJobs) : jobs.data} webhooks={jobs.data?.webhooks ?? []} busy={busy} mock={mock}
           onCopyYaml={(value) => void copy(value, '已复制 apps.yaml')} onValidateYaml={() => {
-            if (mock) notify('Mock 配置有效');
-            else yaml.reload();
+            if (mock) {
+              notify('Mock 配置校验通过');
+            } else {
+              void perform(async () => {
+                const res = await apiClient.configYAML();
+                yaml.reload();
+                if (res.valid) notify('apps.yaml 校验通过，当前配置生效中');
+                else notify(`apps.yaml 校验失败：${res.error}`, true);
+              });
+            }
           }} onSync={(kind) => void sync('all', kind)} onRunBackup={() => void backup()} onPage={setJobsPage} />}
       </main>
     </div>
@@ -525,9 +533,13 @@ function Console({ mock, profile, onProfileChange, notice, theme, onTheme, onSwi
     {drawer?.type === 'mcp_sandbox' && <McpSandboxDrawer projects={projects ?? []} docs={mock ? INITIAL_DOCS : []} mock={mock} onClose={close} />}
     {drawer?.type === 'doc_sources' && <DocSourcesDrawer apps={apps} projects={projects ?? []} onClose={close} />}
     {drawer?.type === 'crash_detail' && <CrashDetailDrawer crash={drawer.crash} onClose={close} />}
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm pointer-events-none">
-      {toasts.map((toast) => <div key={toast.id} role={toast.error ? 'alert' : 'status'} className="sh-card text-xs shadow-xl break-all"
-        style={{ borderLeft: `3px solid var(--${toast.error ? 'red' : 'green'})` }}>{toast.message}</div>)}
+    <div className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 max-w-sm">
+      {toasts.map((toast) => <div key={toast.id} role={toast.error ? 'alert' : 'status'} className="sh-card text-xs shadow-2xl break-all flex items-center gap-2.5 py-2.5 px-3.5"
+        style={{ borderColor: toast.error ? 'rgba(239,68,68,0.45)' : 'rgba(16,185,129,0.45)', borderLeft: `3px solid var(--${toast.error ? 'red' : 'green'})` }}>
+        <span className="font-bold shrink-0" style={{ color: `var(--${toast.error ? 'red' : 'green'})` }}>{toast.error ? '✕' : '✓'}</span>
+        <span className="flex-1">{toast.message}</span>
+        <button type="button" className="opacity-60 hover:opacity-100 text-xs cursor-pointer" onClick={() => setToasts((prev) => prev.filter((item) => item.id !== toast.id))} aria-label="关闭提示">✕</button>
+      </div>)}
     </div>
   </div>;
 }

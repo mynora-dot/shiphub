@@ -14,6 +14,7 @@ import {
   Sparkles,
   Terminal,
   Package,
+  AlertTriangle,
   X,
 } from 'lucide-react';
 
@@ -184,6 +185,90 @@ export function Drawer({
             {footer}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmText = '确认修改',
+  cancelText = '取消',
+  danger = false,
+  busy = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmText?: string;
+  cancelText?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const titleId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, busy, onCancel]);
+
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 backdrop-blur-[3px] p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="w-full max-w-[420px] rounded-xl border p-5 shadow-2xl flex flex-col gap-3.5"
+        style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+      >
+        <div className="flex items-start gap-3">
+          <div
+            className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border"
+            style={{
+              background: danger ? 'var(--red-soft)' : 'var(--amber-soft)',
+              color: danger ? 'var(--red)' : 'var(--amber)',
+              borderColor: danger ? 'rgba(239,68,68,0.3)' : 'rgba(245,158,11,0.3)',
+            }}
+          >
+            <AlertTriangle size={18} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div id={titleId} className="font-bold text-sm">
+              {title}
+            </div>
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {description}
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+          <button type="button" className="sh-btn sh-btn-sm" disabled={busy} onClick={onCancel}>
+            {cancelText}
+          </button>
+          <button
+            type="button"
+            className={`sh-btn sh-btn-sm ${danger ? 'sh-btn-danger' : 'sh-btn-primary'}`}
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? '处理中…' : confirmText}
+          </button>
+        </div>
       </div>
     </div>
   );

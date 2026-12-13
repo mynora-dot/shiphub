@@ -17,4 +17,6 @@ storage_providers:
   #   prefix: shiphub/
   #   secret_ref: R2
   #   sign_ttl: 20m
+# Per app, set keep_latest_only: true to keep the latest usable release in each
+# channel and remove older artifacts from ShipHub after a successful release sync.
 apps: []

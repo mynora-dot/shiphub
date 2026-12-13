@@ -171,7 +171,8 @@ func (s *Server) apps(c *gin.Context) {
 }
 
 func (s *Server) latestVersions(ctx context.Context, item *appSummary) error {
-	rows, err := s.DB.Read.QueryContext(ctx, `SELECT version,channel,force_update FROM releases WHERE app_id=? AND status='active'`, item.ID)
+	rows, err := s.DB.Read.QueryContext(ctx, `SELECT version,channel,force_update FROM releases
+		WHERE app_id=? AND status='active' AND retention_pruned=0`, item.ID)
 	if err != nil {
 		return err
 	}
@@ -264,7 +265,7 @@ func (s *Server) releases(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	rows, err := s.DB.Read.QueryContext(ctx, `SELECT id,github_release_id,tag_name,version,channel,title,changelog,status,force_update,published_at
-		FROM releases WHERE app_id=? ORDER BY published_at DESC,id DESC`, app.ID)
+		FROM releases WHERE app_id=? AND retention_pruned=0 ORDER BY published_at DESC,id DESC`, app.ID)
 	if err != nil {
 		fail(c, err)
 		return
@@ -339,7 +340,7 @@ func (s *Server) editRelease(c *gin.Context) {
 	err = s.DB.Write.QueryRowContext(c.Request.Context(), `UPDATE releases SET force_update=coalesce(?,force_update),
 		admin_yanked=CASE ? WHEN 'yanked' THEN 1 WHEN 'active' THEN 0 ELSE admin_yanked END,
 		status=CASE WHEN ?='yanked' THEN 'yanked' WHEN ?='active' AND upstream_yanked=0 AND status<>'draft'
-			THEN 'active' ELSE status END WHERE id=? AND app_id=? RETURNING force_update,status`,
+			THEN 'active' ELSE status END WHERE id=? AND app_id=? AND retention_pruned=0 RETURNING force_update,status`,
 		in.Force, in.Status, in.Status, in.Status, id, app.ID).Scan(&out.Force, &out.Status)
 	if err != nil {
 		fail(c, err)

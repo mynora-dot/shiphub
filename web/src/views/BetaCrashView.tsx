@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { apiClient, errorText } from '../api/client';
 import { useResource } from '../api/useResource';
-import { Pagination, Pill, ResourceNotice } from '../components/ui';
+import { ConfirmDialog, Pagination, Pill, ResourceNotice } from '../components/ui';
 import { formatTime } from '../lib/utils';
 import type { AppItem, CrashReportItem, Page, WhitelistEntry } from '../types/shiphub';
 
@@ -73,6 +73,7 @@ function WhitelistPanel({ app, mock, mockEntries, onAdd, onRemove }: {
   const [note, setNote] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState<WhitelistEntry | null>(null);
 
   async function change(write: () => Promise<void>) {
     setError('');
@@ -107,7 +108,24 @@ function WhitelistPanel({ app, mock, mockEntries, onAdd, onRemove }: {
     {entries?.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>尚未添加设备</p>}
     {entries?.map((entry) => <div key={entry.device_id} className="flex items-center gap-2 border-b py-2 text-xs" style={{ borderColor: 'var(--border)' }}>
       <span className="font-mono break-all">{entry.device_id}</span><span className="flex-1 break-all">{entry.note}</span>
-      <button className="sh-btn sh-btn-sm" disabled={pending} onClick={() => void change(() => onRemove(entry))}>移除</button>
+      <button className="sh-btn sh-btn-sm" disabled={pending} onClick={() => setConfirmRemove(entry)}>移除</button>
     </div>)}
+    <ConfirmDialog
+      open={Boolean(confirmRemove)}
+      title={`确认将设备「${confirmRemove?.device_id ?? ''}」移出白名单？`}
+      description="移出后该设备在白名单 Beta 模式下将不再收到测试版更新。"
+      confirmText="确认移除"
+      danger
+      busy={pending}
+      onCancel={() => setConfirmRemove(null)}
+      onConfirm={() => {
+        if (!confirmRemove) return;
+        const target = confirmRemove;
+        void change(async () => {
+          await onRemove(target);
+          setConfirmRemove(null);
+        });
+      }}
+    />
   </>;
 }

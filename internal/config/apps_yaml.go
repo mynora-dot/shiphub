@@ -79,6 +79,7 @@ type App struct {
 	GitHubTokenID      string            `yaml:"github_token_id,omitempty" json:"github_token_id,omitempty"`
 	Platforms          []string          `yaml:"platforms" json:"platforms"`
 	Channels           []string          `yaml:"channels" json:"channels"`
+	KeepLatestOnly     bool              `yaml:"keep_latest_only,omitempty" json:"keep_latest_only"`
 	AssetsRepo         string            `yaml:"assets_repo,omitempty" json:"assets_repo"`
 	AssetsBranch       string            `yaml:"assets_branch,omitempty" json:"assets_branch"`
 	Storage            string            `yaml:"storage" json:"storage"`

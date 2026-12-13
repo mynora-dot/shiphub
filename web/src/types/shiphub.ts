@@ -155,6 +155,7 @@ export interface AppConfiguration {
   github_token_id?: string;
   platforms: Platform[];
   channels?: Channel[];
+  keep_latest_only?: boolean;
   assets_repo: string;
   assets_branch?: string;
   storage: string;

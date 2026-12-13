@@ -116,12 +116,12 @@ function toApp(dto: AppDTO): AppItem {
 export function appConfiguration(item: AppItem): AppConfiguration {
   const {
     id, name, description, icon, icon_url, enabled, repo, branch, private: privateRepo, github_token_id, platforms,
-    channels, assets_repo, assets_branch, storage, auto_oss_threshold_mb, modules, doc_paths,
+    channels, keep_latest_only, assets_repo, assets_branch, storage, auto_oss_threshold_mb, modules, doc_paths,
     updater_adapters, asset_match_rules, min_supported_version, beta_mode,
   } = item;
   return {
     id, name, description, icon, icon_url, enabled, repo, branch, private: privateRepo, github_token_id: github_token_id || undefined, platforms,
-    channels, assets_repo, assets_branch, storage, auto_oss_threshold_mb, modules, doc_paths,
+    channels, keep_latest_only, assets_repo, assets_branch, storage, auto_oss_threshold_mb, modules, doc_paths,
     updater_adapters, asset_match_rules, min_supported_version, beta_mode,
   };
 }

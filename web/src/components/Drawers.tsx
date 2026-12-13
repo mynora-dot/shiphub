@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { apiClient, errorText, formatResponse, publicApp } from '../api/client';
 import { useResource } from '../api/useResource';
@@ -8,7 +8,7 @@ import type {
   AppItem, AppModules, Channel, CrashReportItem, DocFileItem, DocProject, GitHubTokenItem, MinimumVersions, Platform,
   ReleaseItem, StorageProviderItem, StorageType, StoreAssetItem, StoreCategory,
 } from '../types/shiphub';
-import { Drawer, ItemIcon, Pill, ResourceNotice } from './ui';
+import { ConfirmDialog, Drawer, ItemIcon, Pill, ResourceNotice } from './ui';
 
 type Copy = (text: string, message: string) => void;
 type Close = () => void;
@@ -38,7 +38,7 @@ function newApp(): AppItem {
   return {
     id: '', name: '', repo: '', assets_repo: '', icon: 'sparkles', color: '#818cf8', enabled: true,
     private: false, platforms: ['android', 'windows'], storage: 'local', latest_version: '', latest_beta: '', force_update: false,
-    channels: ['stable', 'beta'], min_supported_version: {}, updater_adapters: { tauri: false, electron: false, sparkle: false },
+    channels: ['stable', 'beta'], keep_latest_only: false, min_supported_version: {}, updater_adapters: { tauri: false, electron: false, sparkle: false },
     modules: { updates: true, store: false, docs: true, remote_config: true, crash_report: true },
     doc_paths: ['docs/', 'README.md'], beta_mode: 'public', releases: [],
   };
@@ -59,7 +59,10 @@ export function AppFormDrawer({ editing, providers, githubTokens, onClose, onSav
 }) {
   const [item, setItem] = useState(() => editing ?? newApp());
   const [docPaths, setDocPaths] = useState(item.doc_paths.join(', '));
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<unknown>;
+  } | null>(null);
+  const retentionHint = useId();
   const { pending, error, run } = useAction();
   const modules = item.modules ?? { ...newApp().modules!, store: !!item.assets_repo };
   const set = (patch: Partial<AppItem>) => setItem((previous) => ({ ...previous, ...patch }));
@@ -74,7 +77,16 @@ export function AppFormDrawer({ editing, providers, githubTokens, onClose, onSav
       event.preventDefault();
       const result = { ...item, name: item.name.trim(), repo: item.repo.trim(), assets_repo: item.assets_repo.trim(), modules,
         doc_paths: docPaths.split(',').map((path) => path.trim()).filter(Boolean) };
-      void run(() => onSave(result, Boolean(editing)));
+      if (editing) {
+        setPendingConfirm({
+          title: `确认保存对「${editing.name} (${editing.id})」的修改？`,
+          description: '保存后会原子回写 apps.yaml 并立即热重载配置，可能触发新的仓库同步任务。',
+          confirmText: '确认保存并热重载',
+          action: () => onSave(result, true),
+        });
+      } else {
+        void run(() => onSave(result, false));
+      }
     }}>
       <div className={grid}>
         <Field label="app_id"><input className="sh-input font-mono" required pattern={identifier} disabled={Boolean(editing)} placeholder="notes-sync"
@@ -113,15 +125,48 @@ export function AppFormDrawer({ editing, providers, githubTokens, onClose, onSav
         {(['stable', 'beta'] as const).map((channel) => <Check key={channel} label={channel} checked={(item.channels ?? ['stable', 'beta']).includes(channel)}
           onChange={(checked) => { const channels = item.channels ?? ['stable', 'beta']; set({ channels: checked ? [...channels, channel] : channels.filter((value) => value !== channel) }); }} />)}
       </CheckGroup>
+      <CheckGroup legend="版本保留">
+        <Check label="仅保留最新版本" checked={item.keep_latest_only ?? false} describedBy={retentionHint} onChange={(checked) => set({ keep_latest_only: checked })} />
+        <p id={retentionHint} className="basis-full text-xs" style={{ color: 'var(--text-muted)' }}>
+          同步成功后，Stable 和 Beta 各保留一个最新可用版本，清理 ShipHub 中的旧版产物。
+        </p>
+      </CheckGroup>
     </form>
     {editing && <div className="sh-card flex items-center gap-2 flex-wrap">
       <strong className="text-xs flex-1">应用状态管理</strong>
-      <button className="sh-btn sh-btn-sm" disabled={pending} onClick={() => void run(() => onToggleEnabled(editing.id))}>{editing.enabled ? '暂停停用' : '恢复启用'}</button>
-      <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={pending} onClick={() => {
-        if (confirmDelete) void run(() => onDelete(editing.id));
-        else setConfirmDelete(true);
-      }}>{confirmDelete ? '确认删除' : '删除应用'}</button>
+      <button className="sh-btn sh-btn-sm" disabled={pending} onClick={() => setPendingConfirm({
+        title: editing.enabled ? `确认暂停停用「${editing.id}」？` : `确认恢复启用「${editing.id}」？`,
+        description: editing.enabled ? '停用后该应用将暂停对外分发更新和资源商店，但保留历史记录。' : '恢复启用后将立即恢复对外分发与同步。',
+        confirmText: editing.enabled ? '确认停用' : '确认启用',
+        danger: editing.enabled,
+        action: () => onToggleEnabled(editing.id),
+      })}>{editing.enabled ? '暂停停用' : '恢复启用'}</button>
+      <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={pending} aria-describedby={retentionHint} onClick={() => setPendingConfirm({
+        title: `确认删除应用「${editing.id}」？`,
+        description: '此操作会从 apps.yaml 中移除该应用配置（远程 OSS 物理文件会被安全保留）。',
+        confirmText: '确认删除',
+        danger: true,
+        action: () => onDelete(editing.id),
+      })}>删除应用</button>
+      <span id={retentionHint} className="sr-only">远程 OSS 文件保留</span>
     </div>}
+    <ConfirmDialog
+      open={Boolean(pendingConfirm)}
+      title={pendingConfirm?.title ?? ''}
+      description={pendingConfirm?.description ?? ''}
+      confirmText={pendingConfirm?.confirmText}
+      danger={pendingConfirm?.danger}
+      busy={pending}
+      onCancel={() => setPendingConfirm(null)}
+      onConfirm={() => {
+        const act = pendingConfirm?.action;
+        if (!act) return;
+        void run(async () => {
+          await act();
+          setPendingConfirm(null);
+        });
+      }}
+    />
   </Drawer>;
 }
 
@@ -129,9 +174,9 @@ function CheckGroup({ legend, children }: { legend: string; children: ReactNode 
   return <fieldset className="flex flex-wrap gap-2"><legend className="mb-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>{legend}</legend>{children}</fieldset>;
 }
 
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+function Check({ label, checked, onChange, describedBy }: { label: string; checked: boolean; onChange: (value: boolean) => void; describedBy?: string }) {
   return <label className="flex items-center gap-1.5 border rounded-lg px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }}>
-    <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}
+    <input type="checkbox" checked={checked} aria-describedby={describedBy} onChange={(e) => onChange(e.target.checked)} />{label}
   </label>;
 }
 
@@ -146,6 +191,9 @@ export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUp
   const resource = useResource(mock ? null : `${app.id}:${app.last_release_sync_at ?? ''}`, read);
   const releases = mock ? app.releases : resource.data;
   const [versions, setVersions] = useState(app.min_supported_version);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<unknown>;
+  } | null>(null);
   const { pending, error, run } = useAction();
   const update = async (release: ReleaseItem, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status'>>) => {
     if (await run(() => onUpdateRelease(app.id, release.id, patch)) && !mock) resource.reload();
@@ -159,7 +207,12 @@ export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUp
         const value = versions[platform]?.trim();
         if (value) next[platform] = value;
       }
-      void run(() => onUpdateMinVersion(app.id, next));
+      setPendingConfirm({
+        title: `确认修改「${app.id}」的最低兼容版本？`,
+        description: '低于该版本的客户端在检查更新时会收到 force_update: true 强制更新提示。',
+        confirmText: '确认保存',
+        action: () => onUpdateMinVersion(app.id, next),
+      });
     }}>
       <div className="text-xs font-semibold">最低兼容版本（留空则移除该平台限制）</div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -176,10 +229,28 @@ export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUp
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <strong className="font-mono">{release.tag_name}</strong><Pill>{release.channel}</Pill><Pill>{release.status}</Pill>
         <span className="flex-1">{formatTime(release.published_at)}</span>
-        <label className="flex items-center gap-1"><input type="checkbox" disabled={pending || resource.loading} checked={release.force_update}
-          onChange={(e) => void update(release, { force_update: e.target.checked })} />强制更新</label>
+        <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" disabled={pending || resource.loading} checked={release.force_update}
+          onChange={(e) => {
+            const nextVal = e.target.checked;
+            setPendingConfirm({
+              title: nextVal ? `确认对 ${release.tag_name} 开启强制更新？` : `确认对 ${release.tag_name} 关闭强制更新？`,
+              description: nextVal ? '开启后旧版本客户端升级到此版本时将无法跳过。' : '关闭后客户端可选择稍后再更新。',
+              confirmText: '确认修改',
+              danger: nextVal,
+              action: () => update(release, { force_update: nextVal }),
+            });
+          }} />强制更新</label>
         {release.status !== 'draft' && <button className="sh-btn sh-btn-sm" disabled={pending || resource.loading}
-          onClick={() => void update(release, { status: release.status === 'yanked' ? 'active' : 'yanked' })}>{release.status === 'yanked' ? '恢复发布' : '撤回版本'}</button>}
+          onClick={() => {
+            const nextStatus = release.status === 'yanked' ? 'active' : 'yanked';
+            setPendingConfirm({
+              title: nextStatus === 'yanked' ? `确认撤回版本 ${release.tag_name}？` : `确认恢复发布 ${release.tag_name}？`,
+              description: nextStatus === 'yanked' ? '撤回后客户端检查更新时将自动忽略该版本。' : '恢复后客户端将重新可检测到该版本。',
+              confirmText: nextStatus === 'yanked' ? '确认撤回' : '确认恢复',
+              danger: nextStatus === 'yanked',
+              action: () => update(release, { status: nextStatus }),
+            });
+          }}>{release.status === 'yanked' ? '恢复发布' : '撤回版本'}</button>}
       </div>
       {release.changelog && <p className="text-xs whitespace-pre-wrap">{release.changelog}</p>}
       {release.assets.length === 0 && <p className="text-xs opacity-75">暂无构建产物</p>}
@@ -189,6 +260,23 @@ export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUp
         {asset.sync_error && <p style={{ color: 'var(--red)' }}>{asset.sync_error}</p>}
       </div>)}
     </div>)}
+    <ConfirmDialog
+      open={Boolean(pendingConfirm)}
+      title={pendingConfirm?.title ?? ''}
+      description={pendingConfirm?.description ?? ''}
+      confirmText={pendingConfirm?.confirmText}
+      danger={pendingConfirm?.danger}
+      busy={pending}
+      onCancel={() => setPendingConfirm(null)}
+      onConfirm={() => {
+        const act = pendingConfirm?.action;
+        if (!act) return;
+        void (async () => {
+          await act();
+          setPendingConfirm(null);
+        })();
+      }}
+    />
   </Drawer>;
 }
 
@@ -367,7 +455,9 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
   const [provider, setProvider] = useState<StorageProviderItem>(editing ?? { id: '', name: '', type: 'cloudflare-r2', sign_ttl: '30m', enabled: true });
   const [keyId, setKeyId] = useState('');
   const [keySecret, setKeySecret] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<unknown>;
+  } | null>(null);
   const { pending, error, run } = useAction();
   const set = (patch: Partial<StorageProviderItem>) => setProvider((previous) => ({ ...previous, ...patch }));
   const local = provider.type === 'local';
@@ -378,13 +468,23 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
     <ResourceNotice error={error} />
     <form id="provider-editor" className="flex flex-col gap-3" onSubmit={(event) => {
       event.preventDefault();
-      void run(async () => {
-        if (!editing && providers.some((item) => item.id === provider.id)) throw new Error('此驱动标识已存在，请在列表中编辑它。');
-        const result: StorageProviderItem = local
-          ? { id: provider.id, type: provider.type, name: provider.name, sign_ttl: provider.sign_ttl, enabled: true }
-          : { ...provider, access_key_id: keyId.trim(), access_key_secret: keySecret.trim() };
-        await onSave(result, !!editing);
-      });
+      if (!editing && providers.some((item) => item.id === provider.id)) {
+        void run(async () => { throw new Error('此驱动标识已存在，请在列表中编辑它。'); });
+        return;
+      }
+      const result: StorageProviderItem = local
+        ? { id: provider.id, type: provider.type, name: provider.name, sign_ttl: provider.sign_ttl, enabled: true }
+        : { ...provider, access_key_id: keyId.trim(), access_key_secret: keySecret.trim() };
+      if (editing) {
+        setPendingConfirm({
+          title: `确认保存对存储驱动「${editing.id}」的修改？`,
+          description: keyId.trim() ? '保存后会更新数据库加密密钥并热重载存储驱动实例。' : '保存后会原子回写 apps.yaml 并热重载存储驱动。',
+          confirmText: '确认保存',
+          action: () => onSave(result, true),
+        });
+      } else {
+        void run(() => onSave(result, false));
+      }
     }}>
       <div className={grid}>
         <Field label="驱动标识"><input className="sh-input font-mono" required pattern={identifier} disabled={!!editing} placeholder="r2 或 aliyun-oss" value={provider.id}
@@ -416,11 +516,31 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
     </form>
     {editing && !local && <div className="sh-card flex items-center gap-2 flex-wrap">
       <strong className="text-xs flex-1">删除驱动（需先解除应用绑定与大包兜底）</strong>
-      <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={pending} onClick={() => {
-        if (confirmDelete) void run(() => onDelete(editing.id));
-        else setConfirmDelete(true);
-      }}>{confirmDelete ? '确认删除' : '删除驱动'}</button>
+      <button className="sh-btn sh-btn-danger sh-btn-sm" disabled={pending} onClick={() => setPendingConfirm({
+        title: `确认删除存储驱动「${editing.id}」？`,
+        description: '将从 apps.yaml 中移除该驱动并删除已保存的加密密钥（不会删除远程 Bucket 中的文件）。',
+        confirmText: '确认删除',
+        danger: true,
+        action: () => onDelete(editing.id),
+      })}>删除驱动</button>
     </div>}
+    <ConfirmDialog
+      open={Boolean(pendingConfirm)}
+      title={pendingConfirm?.title ?? ''}
+      description={pendingConfirm?.description ?? ''}
+      confirmText={pendingConfirm?.confirmText}
+      danger={pendingConfirm?.danger}
+      busy={pending}
+      onCancel={() => setPendingConfirm(null)}
+      onConfirm={() => {
+        const act = pendingConfirm?.action;
+        if (!act) return;
+        void run(async () => {
+          await act();
+          setPendingConfirm(null);
+        });
+      }}
+    />
   </Drawer>;
 }
 

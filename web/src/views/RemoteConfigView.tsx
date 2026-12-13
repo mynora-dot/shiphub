@@ -1,15 +1,16 @@
 import { useCallback, useState } from 'react';
 import { apiClient, errorText, formatResponse, publicApp } from '../api/client';
 import { useResource } from '../api/useResource';
-import { Pill, ResourceNotice } from '../components/ui';
+import { ConfirmDialog, Pill, ResourceNotice } from '../components/ui';
 import { formatTime } from '../lib/utils';
 import type { AppItem, RemoteConfigItem } from '../types/shiphub';
 
-export function RemoteConfigView({ apps, configs, mock, onSaveConfig }: {
+export function RemoteConfigView({ apps, configs, mock, onSaveConfig, onNotify }: {
   apps: AppItem[];
   configs: Record<string, RemoteConfigItem>;
   mock: boolean;
   onSaveConfig: (appId: string, data: Record<string, unknown>) => Promise<RemoteConfigItem>;
+  onNotify: (message: string, error?: boolean) => void;
 }) {
   const [selected, setSelected] = useState('');
   const app = apps.find((item) => item.id === selected) ?? apps[0];
@@ -21,15 +22,16 @@ export function RemoteConfigView({ apps, configs, mock, onSaveConfig }: {
         {apps.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.id})</option>)}
       </select>
     </div>
-    {app && <ConfigEditor key={app.id} app={app} mock={mock} mockConfig={configs[app.id]} onSaveConfig={onSaveConfig} />}
+    {app && <ConfigEditor key={app.id} app={app} mock={mock} mockConfig={configs[app.id]} onSaveConfig={onSaveConfig} onNotify={onNotify} />}
   </div>;
 }
 
-function ConfigEditor({ app, mock, mockConfig, onSaveConfig }: {
+function ConfigEditor({ app, mock, mockConfig, onSaveConfig, onNotify }: {
   app: AppItem;
   mock: boolean;
   mockConfig?: RemoteConfigItem;
   onSaveConfig: (appId: string, data: Record<string, unknown>) => Promise<RemoteConfigItem>;
+  onNotify: (message: string, error?: boolean) => void;
 }) {
   const read = useCallback((signal: AbortSignal) => apiClient.config(app.id, signal), [app.id]);
   const resource = useResource(mock ? null : app.id, read);
@@ -38,6 +40,7 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig }: {
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmSave, setConfirmSave] = useState(false);
   const [ifNoneMatch, setIfNoneMatch] = useState('');
   const [probeResult, setProbeResult] = useState('');
   const [probing, setProbing] = useState(false);
@@ -50,6 +53,18 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig }: {
     return data as Record<string, unknown>;
   }
 
+  function requestSave() {
+    try {
+      parse();
+      setError('');
+      setConfirmSave(true);
+    } catch (err) {
+      const msg = errorText(err);
+      setError(msg);
+      onNotify(`JSON 校验失败：${msg}`, true);
+    }
+  }
+
   async function save() {
     setSaving(true);
     setError('');
@@ -58,8 +73,13 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig }: {
       setSaved(result);
       setDraft(undefined);
       setProbeResult('');
+      setConfirmSave(false);
+      onNotify(`已发布 ${app.id} 远程配置 v${result.version}（新 ETag: ${result.etag}）`);
     } catch (error) {
-      setError(errorText(error));
+      const msg = errorText(error);
+      setError(msg);
+      setConfirmSave(false);
+      onNotify(`保存远程配置失败：${msg}`, true);
     } finally {
       setSaving(false);
     }
@@ -90,12 +110,21 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig }: {
       <ResourceNotice error={error} />
       <div className="flex justify-end gap-2">
         <button className="sh-btn sh-btn-sm" disabled={saving || (!mock && !current)} onClick={() => {
-          try { setDraft(JSON.stringify(parse(), null, 2)); setError(''); } catch (error) { setError(errorText(error)); }
+          try { setDraft(JSON.stringify(parse(), null, 2)); setError(''); onNotify('JSON 格式化完成'); } catch (error) { setError(errorText(error)); }
         }}>格式化 JSON</button>
-        <button className="sh-btn sh-btn-primary sh-btn-sm" disabled={saving || (!mock && !current)} onClick={save}>
+        <button className="sh-btn sh-btn-primary sh-btn-sm" disabled={saving || (!mock && !current)} onClick={requestSave}>
           {saving ? '正在保存…' : '保存并发布新 ETag'}
         </button>
       </div>
+      <ConfirmDialog
+        open={confirmSave}
+        title={`确认发布「${app.name} (${app.id})」的远程配置？`}
+        description="保存后版本号将自动递增并生成新的 ETag，客户端下次轮询将立即拉取到最新配置。"
+        confirmText="确认发布"
+        busy={saving}
+        onCancel={() => setConfirmSave(false)}
+        onConfirm={() => void save()}
+      />
     </div>
     <div className="sh-card lg:col-span-5 flex flex-col gap-3">
       <strong className="text-sm">ETag 条件请求</strong>

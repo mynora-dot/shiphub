@@ -107,7 +107,7 @@ func (s *Service) Latest(ctx context.Context, a config.App, q Query) (Result, er
 		SELECT r.version,r.tag_name,r.channel,r.published_at,r.changelog,ra.id,ra.file_name,
 		ra.platform,ra.arch,ra.size_bytes,ra.sha256,ra.storage_provider,ra.file_format,ra.sha512,ra.signature,ra.source_revision
 		FROM releases r JOIN release_assets ra ON ra.release_id=r.id
-		WHERE r.app_id=? AND r.status='active' AND (r.channel='stable' OR ?='beta')
+		WHERE r.app_id=? AND r.status='active' AND r.retention_pruned=0 AND (r.channel='stable' OR ?='beta')
 		AND (ra.platform=? OR ra.platform='universal') AND (ra.arch=? OR ra.arch='universal')
 		AND length(ra.sha256)=64`, a.ID, q.Channel, q.Platform, q.Arch)
 	if err != nil {
@@ -157,6 +157,7 @@ func (s *Service) Latest(ctx context.Context, a config.App, q Query) (Result, er
 		out.ForceUpdate = true
 		return out, nil
 	}
+	// Retiring an artifact must not remove a mandatory upgrade boundary for older clients.
 	markers, err := s.DB.Read.QueryContext(ctx, `SELECT version FROM releases WHERE app_id=? AND status='active'
 		AND force_update=1 AND (channel='stable' OR ?='beta')`, a.ID, q.Channel)
 	if err != nil {
@@ -233,7 +234,7 @@ func (s *Service) releaseDownload(ctx context.Context, id int64) (Download, erro
 	err := s.DB.Read.QueryRowContext(ctx, `SELECT a.app_id,a.file_name,a.content_type,a.sha256,a.storage_provider,a.object_key,
 		a.sync_status,a.source_revision,a.size_bytes,app.repo,a.github_asset_id,a.provider_revision FROM release_assets a
 		JOIN releases r ON r.id=a.release_id JOIN apps app ON app.id=a.app_id
-		WHERE a.id=? AND r.status='active' AND app.enabled=1`, id).
+		WHERE a.id=? AND r.status='active' AND r.retention_pruned=0 AND app.enabled=1`, id).
 		Scan(&d.AppID, &d.Filename, &d.ContentType, &d.SHA256, &d.Storage, &d.Key, &d.Status, &d.Revision, &d.Size, &repo, &githubID, &d.ProviderRevision)
 	if err != nil {
 		return d, err

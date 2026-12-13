@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { KeyRound, Plus, Trash2, Zap, Pencil } from 'lucide-react';
-import { Pill, ResourceNotice } from '../components/ui';
+import { ConfirmDialog, Pill, ResourceNotice } from '../components/ui';
 import { errorText } from '../api/client';
 import type { GitHubTokenInput, GitHubTokenItem, GitHubTokenTestResult } from '../types/shiphub';
 
@@ -12,6 +12,7 @@ interface GitHubTokensViewProps {
   onUpdate: (id: string, input: Omit<GitHubTokenInput, 'id'>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onTest: (id: string, repo?: string) => Promise<GitHubTokenTestResult>;
+  onNotify: (message: string, error?: boolean) => void;
 }
 
 const idPattern = '[a-z0-9][a-z0-9\\-]{1,31}';
@@ -24,6 +25,7 @@ export function GitHubTokensView({
   onUpdate,
   onDelete,
   onTest,
+  onNotify,
 }: GitHubTokensViewProps) {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<GitHubTokenItem | null>(null);
@@ -37,7 +39,9 @@ export function GitHubTokensView({
   const [testRepos, setTestRepos] = useState<Record<string, string>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, GitHubTokenTestResult>>({});
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<void>;
+  } | null>(null);
 
   const openCreate = () => {
     setEditing(null);
@@ -59,8 +63,7 @@ export function GitHubTokensView({
     setFormOpen(true);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSubmit = async () => {
     if (saving) return;
     setSaving(true);
     setFormError('');
@@ -71,10 +74,28 @@ export function GitHubTokensView({
         await onCreate({ id: id.trim(), name: name.trim(), owner_hint: ownerHint.trim(), token: token.trim() });
       }
       setFormOpen(false);
+      setPendingConfirm(null);
     } catch (err) {
-      setFormError(errorText(err));
+      const msg = errorText(err);
+      setFormError(msg);
+      setPendingConfirm(null);
+      onNotify(`保存凭证失败：${msg}`, true);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editing) {
+      setPendingConfirm({
+        title: `确认修改 GitHub 凭证「${editing.name} (${editing.id})」？`,
+        description: token.trim() ? '将使用新输入的 Token 加密覆盖旧凭证，所有绑定该凭证的应用同步时将立即生效。' : '将更新该凭证的名称与归属备注。',
+        confirmText: '确认保存',
+        action: executeSubmit,
+      });
+    } else {
+      void executeSubmit();
     }
   };
 
@@ -83,8 +104,12 @@ export function GitHubTokensView({
     try {
       const res = await onTest(tokenId, testRepos[tokenId]?.trim());
       setTestResults((prev) => ({ ...prev, [tokenId]: res }));
+      if (res.ok) onNotify(`凭证 ${tokenId} 验证通过（${res.latency_ms}ms · ${res.target || 'GitHub API'}）`);
+      else onNotify(`凭证 ${tokenId} 验证失败：${res.error || '未知错误'}`, true);
     } catch (err) {
-      setTestResults((prev) => ({ ...prev, [tokenId]: { ok: false, latency_ms: 0, error: errorText(err) } }));
+      const msg = errorText(err);
+      setTestResults((prev) => ({ ...prev, [tokenId]: { ok: false, latency_ms: 0, error: msg } }));
+      onNotify(`凭证 ${tokenId} 验证失败：${msg}`, true);
     } finally {
       setTestingId(null);
     }
@@ -204,16 +229,20 @@ export function GitHubTokensView({
                       className="sh-btn sh-btn-danger sh-btn-sm"
                       disabled={busy || inUse}
                       title={inUse ? `正在被 ${item.used_by_apps.join(', ')} 使用，无法删除` : '删除此凭证'}
-                      onClick={() => {
-                        if (confirmDeleteId === item.id) {
-                          setConfirmDeleteId(null);
-                          void onDelete(item.id);
-                        } else {
-                          setConfirmDeleteId(item.id);
-                        }
-                      }}
+                      onClick={() =>
+                        setPendingConfirm({
+                          title: `确认删除 GitHub 凭证「${item.name} (${item.id})」？`,
+                          description: '删除后将永久移除数据库中的加密 Token，无法恢复。',
+                          confirmText: '确认删除',
+                          danger: true,
+                          action: async () => {
+                            await onDelete(item.id);
+                            setPendingConfirm(null);
+                          },
+                        })
+                      }
                     >
-                      <Trash2 size={12} /> {confirmDeleteId === item.id ? '确认删除' : '删除'}
+                      <Trash2 size={12} /> 删除
                     </button>
                   </div>
                 </div>
@@ -269,6 +298,19 @@ export function GitHubTokensView({
           })}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmText={pendingConfirm?.confirmText}
+        danger={pendingConfirm?.danger}
+        busy={saving || busy}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const act = pendingConfirm?.action;
+          if (act) void act();
+        }}
+      />
     </div>
   );
 }
