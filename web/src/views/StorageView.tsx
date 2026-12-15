@@ -6,6 +6,15 @@ import type { AppItem, LocalCacheFile, StoragePolicy, StorageProviderItem } from
 
 const MiB = 1024 * 1024;
 
+function cdnModeLabel(mode?: string): string {
+  switch (mode) {
+    case 'aliyun-type-a': return '阿里云 CDN/ESA (Type A)';
+    case 'tencent-type-a': return '腾讯云 CDN/EdgeOne (Type A)';
+    case 'none': return '纯 CDN 无边缘鉴权';
+    default: return '未启用（OSS 原生预签名）';
+  }
+}
+
 export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, busy, testingId, onUpdatePolicy,
   onAddProvider, onEditProvider, onTestProvider, onRemoveCacheFile, onPurgeColdCache }: {
   apps: AppItem[];
@@ -25,13 +34,17 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
   const [thresholdInput, setThresholdInput] = useState<string>();
   const [cacheLimitInput, setCacheLimitInput] = useState<string>();
   const [fallbackInput, setFallbackInput] = useState<string>();
+  const [rateMinInput, setRateMinInput] = useState<string>();
+  const [rateHourInput, setRateHourInput] = useState<string>();
+  const [maxTTLInput, setMaxTTLInput] = useState<string>();
   const [simAppId, setSimAppId] = useState('');
   const [simSize, setSimSize] = useState(45);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<void> | void;
   } | null>(null);
   const fallback = fallbackInput ?? policy.default_large_storage;
-  const dirty = thresholdInput !== undefined || cacheLimitInput !== undefined || fallbackInput !== undefined;
+  const dirty = thresholdInput !== undefined || cacheLimitInput !== undefined || fallbackInput !== undefined ||
+    rateMinInput !== undefined || rateHourInput !== undefined || maxTTLInput !== undefined;
   const simApp = apps.find((app) => app.id === simAppId) ?? apps[0];
   const threshold = simApp?.auto_oss_threshold_mb ?? Number(thresholdInput ?? policy.auto_oss_threshold_mb);
   const routedToOSS = simApp?.storage === 'local' && threshold > 0 && simSize > threshold && !!fallback;
@@ -46,15 +59,21 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
           if (thresholdInput !== undefined) patch.auto_oss_threshold_mb = Number(thresholdInput);
           if (cacheLimitInput !== undefined) patch.local_cache_max_mb = Number(cacheLimitInput);
           if (fallbackInput !== undefined) patch.default_large_storage = fallbackInput;
+          if (rateMinInput !== undefined) patch.download_rate_limit_per_min = Number(rateMinInput);
+          if (rateHourInput !== undefined) patch.download_burst_per_hour = Number(rateHourInput);
+          if (maxTTLInput !== undefined) patch.max_sign_ttl_seconds = Number(maxTTLInput);
           setPendingConfirm({
-            title: '确认修改全局存储分流策略？',
-            description: '修改后会立即回写 apps.yaml 并热重载分流阈值、兜底驱动和本地缓存上限。',
+            title: '确认修改全局存储分流与安全下载策略？',
+            description: '修改后会立即回写 apps.yaml 并热重载分流阈值、兜底驱动、本地缓存上限与防刷限流策略。',
             confirmText: '确认保存策略',
             action: async () => {
               if (await onUpdatePolicy(patch)) {
                 setThresholdInput(undefined);
                 setCacheLimitInput(undefined);
                 setFallbackInput(undefined);
+                setRateMinInput(undefined);
+                setRateHourInput(undefined);
+                setMaxTTLInput(undefined);
               }
             },
           });
@@ -78,6 +97,26 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
               <input className="sh-input font-mono" type="number" min={1} required value={cacheLimitInput ?? policy.local_cache_max_mb}
                 onChange={(e) => setCacheLimitInput(e.target.value)} />
             </label>
+          </div>
+          <div className="border-t pt-2.5 flex flex-col gap-2" style={{ borderColor: 'var(--border)' }}>
+            <div className="text-xs font-semibold">CDN 防刷与下载安全限流（0 表示使用默认值）</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <label className="flex flex-col gap-1.5">单 IP 每分钟上限（默认 20）
+                <input className="sh-input font-mono" type="number" min={0} max={10000}
+                  value={rateMinInput ?? (policy.download_rate_limit_per_min ?? 0)}
+                  onChange={(e) => setRateMinInput(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1.5">单 IP 每小时上限（默认 60）
+                <input className="sh-input font-mono" type="number" min={0} max={100000}
+                  value={rateHourInput ?? (policy.download_burst_per_hour ?? 0)}
+                  onChange={(e) => setRateHourInput(e.target.value)} />
+              </label>
+              <label className="flex flex-col gap-1.5">全局签名 TTL 上限 (秒)
+                <input className="sh-input font-mono" type="number" min={0} max={1800} placeholder="0 = 按驱动设置"
+                  value={maxTTLInput ?? (policy.max_sign_ttl_seconds ?? 0)}
+                  onChange={(e) => setMaxTTLInput(e.target.value)} />
+              </label>
+            </div>
           </div>
           <div className="flex items-center justify-between gap-2 text-xs">
             <span style={{ color: 'var(--text-muted)' }}>已用 {formatBytes(cacheBytes)} / {formatBytes(policy.local_cache_max_mb * MiB)}</span>
@@ -115,6 +154,16 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
               <dt>Bucket</dt><dd className="font-mono break-all">{p.bucket || '—'}</dd>
               <dt>服务端点</dt><dd className="font-mono break-all">{p.endpoint || '—'}</dd>
               <dt>加速域名</dt><dd className="font-mono break-all">{p.domain || '—'}</dd>
+              {p.type !== 'local' && <>
+                <dt>CDN 鉴权</dt><dd className="font-mono break-all">
+                  {cdnModeLabel(p.cdn_auth_mode)}
+                  {p.cdn_auth_mode && p.cdn_auth_mode !== 'none' && (
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {p.cdn_key_hint ? ` · 密钥 ${p.cdn_key_hint}` : p.secret_ref ? ` · .env (${p.secret_ref}_CDN_AUTH_KEY)` : ' · 未配密钥'}
+                    </span>
+                  )}
+                </dd>
+              </>}
               <dt>凭证来源</dt><dd className="font-mono break-all">{p.type === 'local' ? '本地' : p.key_id_hint ? `数据库加密 (${p.key_id_hint})` : p.secret_ref ? `.env (${p.secret_ref})` : '未配置'}</dd>
               <dt>签名 TTL</dt><dd className="font-mono">{p.sign_ttl || '—'}</dd>
             </dl>

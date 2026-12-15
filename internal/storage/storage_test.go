@@ -2,11 +2,14 @@ package storage
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -64,7 +67,7 @@ func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 	defer origin.Close()
 	cfg := config.Provider{Type: "aliyun-oss", Region: "cn-hangzhou", Endpoint: origin.URL,
 		Bucket: "shiphub-assets", Prefix: "prefix/", SecretRef: "TEST_OSS", SignTTL: "20m"}
-	driver, err := newAliOSS("oss", cfg, nil)
+	driver, err := newAliOSS("oss", cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +84,7 @@ func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 	}
 
 	cfg.Domain = "https://download.example.com"
-	driver, err = newAliOSS("oss", cfg, nil)
+	driver, err = newAliOSS("oss", cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +109,7 @@ func TestR2DeliveryUsesOriginSignature(t *testing.T) {
 	t.Setenv("TEST_R2_ACCESS_KEY_SECRET", "test-secret")
 	cfg := config.Provider{Type: "cloudflare-r2", Region: "auto", Endpoint: "https://account.r2.cloudflarestorage.com",
 		Bucket: "shiphub-assets", Prefix: "prefix/", SecretRef: "TEST_R2", SignTTL: "20m", Domain: "https://download.example.com"}
-	driver, err := newS3("r2", cfg, nil)
+	driver, err := newS3("r2", cfg, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,5 +205,151 @@ func TestLocalPurgeProtectsMedia(t *testing.T) {
 	}
 	if err := local.PutObject(ctx, "../secret", strings.NewReader("one"), 3, ""); err == nil {
 		t.Fatal("accepted traversal")
+	}
+}
+
+func TestCDNAuthSigningAndRangeProbe(t *testing.T) {
+	t.Setenv("TEST_CN_ACCESS_KEY_ID", "ak")
+	t.Setenv("TEST_CN_ACCESS_KEY_SECRET", "sk")
+	t.Setenv("TEST_CN_CDN_AUTH_KEY", "super-secret-cdn-key")
+
+	verifyTypeA := func(uri, token, secret string) bool {
+		parts := strings.Split(token, "-")
+		if len(parts) != 4 {
+			return false
+		}
+		exp, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || exp < time.Now().Unix() {
+			return false
+		}
+		raw := fmt.Sprintf("%s-%s-%s-%s-%s", uri, parts[0], parts[1], parts[2], secret)
+		sum := md5.Sum([]byte(raw))
+		return hex.EncodeToString(sum[:]) == parts[3]
+	}
+
+	var mu sync.Mutex
+	objects := map[string][]byte{}
+	allowRange := true
+	enforceAuth := true
+
+	cdnServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		data, ok := objects[r.URL.Path]
+		rangeOn, authOn := allowRange, enforceAuth
+		mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if authOn {
+			sig := r.URL.Query().Get("sign")
+			if !verifyTypeA(r.URL.EscapedPath(), sig, "super-secret-cdn-key") {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
+		if rng := r.Header.Get("Range"); rng != "" && rangeOn {
+			if rng == "bytes=0-6" && len(data) >= 7 {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-6/%d", len(data)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(data[:7])
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	}))
+	defer cdnServer.Close()
+
+	cosOrigin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Virtual-hosted or path-style: strip leading /shiphub-cn if present.
+		keyPath := strings.TrimPrefix(r.URL.Path, "/shiphub-cn")
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			body, _ := io.ReadAll(r.Body)
+			objects[keyPath] = body
+			w.WriteHeader(http.StatusOK)
+		case http.MethodDelete:
+			delete(objects, keyPath)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer cosOrigin.Close()
+
+	cfg := config.Provider{
+		Type:        "tencent-cos",
+		Enabled:     true,
+		Endpoint:    cosOrigin.URL,
+		Region:      "ap-guangzhou",
+		Bucket:      "shiphub-cn",
+		Prefix:      "shiphub/",
+		Domain:      cdnServer.URL,
+		CDNAuthMode: "tencent-type-a",
+		SecretRef:   "TEST_CN",
+		SignTTL:     "10m",
+	}
+	driver, err := newS3("cos-cn", cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Verify signed URL omits /<bucket>/ prefix and passes Type A verification.
+	ctx := context.Background()
+	signed, err := driver.PresignGetURL(ctx, "releases/app/my installer.exe", "my installer.exe", 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.EscapedPath() != "/shiphub/releases/app/my%20installer.exe" {
+		t.Fatalf("unexpected CDN path (must not include bucket): %s", parsed.EscapedPath())
+	}
+	if !verifyTypeA(parsed.EscapedPath(), parsed.Query().Get("sign"), "super-secret-cdn-key") {
+		t.Fatalf("invalid Type A signature in %s", signed)
+	}
+
+	// 2. Full HealthCheck passes when Range 206 and unsigned-reject are active.
+	if _, err := driver.HealthCheck(ctx); err != nil {
+		t.Fatalf("expected CDN probe to pass, got: %v", err)
+	}
+
+	// 3. HealthCheck fails when CDN does not support Range (206).
+	mu.Lock()
+	allowRange = false
+	mu.Unlock()
+	if _, err := driver.HealthCheck(ctx); err == nil || !strings.Contains(err.Error(), "Range") {
+		t.Fatalf("expected Range probe failure, got: %v", err)
+	}
+
+	// 4. HealthCheck warns when unsigned URL is mistakenly accessible (HTTP 200).
+	mu.Lock()
+	allowRange = true
+	enforceAuth = false
+	mu.Unlock()
+	if _, err := driver.HealthCheck(ctx); err == nil || !strings.Contains(err.Error(), "security warning") {
+		t.Fatalf("expected unsigned security warning, got: %v", err)
+	}
+}
+
+func TestFingerprintIgnoresCDNMode(t *testing.T) {
+	base := config.Provider{
+		Type:     "aliyun-oss",
+		Endpoint: "https://oss-cn-shenzhen.aliyuncs.com",
+		Region:   "cn-shenzhen",
+		Bucket:   "shiphub-cn",
+		Prefix:   "shiphub/",
+	}
+	withCDN := base
+	withCDN.Domain = "https://dl.example.com"
+	withCDN.CDNAuthMode = "aliyun-type-a"
+	withCDN.CDNAuthParam = "auth_key"
+	if Fingerprint(base) != Fingerprint(withCDN) {
+		t.Fatal("changing CDN settings should not change storage fingerprint")
 	}
 }

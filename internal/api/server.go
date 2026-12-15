@@ -60,7 +60,10 @@ func (s *Server) Router() (*gin.Engine, error) {
 	public.GET("/apps/:app_id/assets/:category/:asset_id", limit(60), s.asset)
 	public.GET("/media/*filepath", s.media)
 	public.HEAD("/media/*filepath", s.media)
-	dlLimit := limit(20)
+	dlLimit := downloadLimit(func() (int, int) {
+		p := s.Config.Get().StoragePolicy
+		return p.DownloadRateLimitPerMin, p.DownloadBurstPerHour
+	})
 	public.GET("/dl/:token", dlLimit, s.download)
 	public.HEAD("/dl/:token", dlLimit, s.download)
 	public.POST("/webhooks/github", s.githubWebhook)

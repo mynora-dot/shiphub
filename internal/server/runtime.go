@@ -84,7 +84,22 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 		if err != nil {
 			return "", "", "", false, err
 		}
+		if id == "" || sec == "" {
+			return "", "", "", false, nil
+		}
 		return id, sec, sess, true, nil
+	}
+	stores.ResolveCDNKey = func(name string) (string, bool, error) {
+		c, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		key, err := database.GetStorageCDNKey(c, env.HMACSecret, name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return key, key != "", nil
 	}
 	env.AdminPassword = ""
 	jobs := scheduler.New(database, log)

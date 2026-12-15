@@ -13,6 +13,7 @@ import (
 type Manager struct {
 	dataDir            string
 	ResolveCredentials CredentialResolver
+	ResolveCDNKey      CDNKeyResolver
 	mu                 sync.Mutex
 	entries            map[driverKey]StorageProvider
 }
@@ -81,10 +82,10 @@ func (m *Manager) provider(key driverKey) (StorageProvider, error) {
 		return provider, nil
 	}
 	if key.cfg.Type == "aliyun-oss" {
-		return newAliOSS(key.name, key.cfg, m.ResolveCredentials)
+		return newAliOSS(key.name, key.cfg, m.ResolveCredentials, m.ResolveCDNKey)
 	}
 	if key.cfg.Type != "local" {
-		return newS3(key.name, key.cfg, m.ResolveCredentials)
+		return newS3(key.name, key.cfg, m.ResolveCredentials, m.ResolveCDNKey)
 	}
 	root := filepath.Join(m.dataDir, "cache")
 	if key.cfg.Bucket != "" {

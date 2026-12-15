@@ -38,6 +38,7 @@ func Disposition(filename string) string {
 
 func Fingerprint(provider config.Provider) string {
 	provider.Domain, provider.SignTTL, provider.SecretRef = "", "", ""
+	provider.CDNAuthMode, provider.CDNAuthParam = "", ""
 	provider.Enabled = false
 	body, _ := json.Marshal(provider)
 	digest := sha256.Sum256(body)
@@ -45,6 +46,29 @@ func Fingerprint(provider config.Provider) string {
 }
 
 type CredentialResolver func(name string) (id, secret, session string, ok bool, err error)
+
+type CDNKeyResolver func(name string) (key string, ok bool, err error)
+
+func cdnAuthKeyFor(name string, cfg config.Provider, resolve CDNKeyResolver) (string, error) {
+	if cfg.CDNAuthMode == "" || cfg.CDNAuthMode == "none" {
+		return "", nil
+	}
+	if resolve != nil {
+		key, ok, err := resolve(name)
+		if err != nil {
+			return "", fmt.Errorf("storage_providers.%s: %w", name, err)
+		}
+		if ok && key != "" {
+			return key, nil
+		}
+	}
+	if cfg.SecretRef != "" {
+		if key := os.Getenv(cfg.SecretRef + "_CDN_AUTH_KEY"); key != "" {
+			return key, nil
+		}
+	}
+	return "", fmt.Errorf("storage_providers.%s: CDN auth key missing (configure in Admin UI or set %s_CDN_AUTH_KEY in .env)", name, cfg.SecretRef)
+}
 
 func credentialsFor(name string, cfg config.Provider, resolve CredentialResolver) (id, secret, session string, err error) {
 	if resolve != nil {

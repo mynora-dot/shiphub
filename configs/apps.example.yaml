@@ -3,11 +3,25 @@ storage_policy:
   auto_oss_threshold_mb: 20
   default_large_storage: ""
   local_cache_max_mb: 5120
+  # download_rate_limit_per_min: 20
+  # download_burst_per_hour: 60
+  # max_sign_ttl_seconds: 600
 storage_providers:
   local:
     type: local
     enabled: true
     sign_ttl: 30m
+  # aliyun-cn:
+  #   type: aliyun-oss
+  #   enabled: true
+  #   endpoint: https://oss-cn-shenzhen.aliyuncs.com
+  #   region: cn-shenzhen
+  #   bucket: shiphub-cn
+  #   prefix: shiphub/
+  #   domain: https://dl.yourdomain.com
+  #   cdn_auth_mode: aliyun-type-a   # aliyun-type-a | tencent-type-a | none
+  #   secret_ref: ALIYUN_OSS         # reads ALIYUN_OSS_ACCESS_KEY_ID/SECRET and ALIYUN_OSS_CDN_AUTH_KEY
+  #   sign_ttl: 15m
   # r2:
   #   type: cloudflare-r2
   #   enabled: true

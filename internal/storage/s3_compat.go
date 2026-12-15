@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -23,12 +24,17 @@ type S3 struct {
 	name, kind, bucket, prefix string
 	client                     *s3.Client
 	signer                     *s3.PresignClient
+	cdn                        *cdnSigner
 	ttl                        time.Duration
 	delivery                   *url.URL
 }
 
-func newS3(name string, cfg config.Provider, resolve CredentialResolver) (*S3, error) {
+func newS3(name string, cfg config.Provider, resolve CredentialResolver, resolveCDN CDNKeyResolver) (*S3, error) {
 	id, secret, session, err := credentialsFor(name, cfg, resolve)
+	if err != nil {
+		return nil, err
+	}
+	cdn, err := newCDNSigner(name, cfg, resolveCDN)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +51,7 @@ func newS3(name string, cfg config.Provider, resolve CredentialResolver) (*S3, e
 	origin := client(cfg.Endpoint, pathStyle)
 	signing := origin
 	var delivery *url.URL
-	if cfg.Domain != "" {
+	if cfg.Domain != "" && !cdn.enabled() {
 		if cfg.Type == "cloudflare-r2" {
 			delivery, err = url.Parse(cfg.Domain)
 			if err != nil || (delivery.Path != "" && delivery.Path != "/") {
@@ -58,7 +64,7 @@ func newS3(name string, cfg config.Provider, resolve CredentialResolver) (*S3, e
 	}
 	return &S3{
 		name: name, kind: cfg.Type, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/"),
-		client: origin, signer: s3.NewPresignClient(signing), ttl: cfg.TTL(), delivery: delivery,
+		client: origin, signer: s3.NewPresignClient(signing), cdn: cdn, ttl: cfg.TTL(), delivery: delivery,
 	}, nil
 }
 
@@ -81,8 +87,15 @@ func (s *S3) PutObject(ctx context.Context, key string, body io.Reader, size int
 	if err != nil {
 		return err
 	}
-	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: name,
-		Body: body, ContentLength: aws.Int64(size), ContentType: aws.String(contentType)})
+	input := &s3.PutObjectInput{
+		Bucket: &s.bucket, Key: name, Body: body,
+		ContentLength: aws.Int64(size), ContentType: aws.String(contentType),
+	}
+	if !strings.HasPrefix(key, "probe/") {
+		input.ContentDisposition = aws.String(Disposition(path.Base(key)))
+		input.CacheControl = aws.String("public, max-age=31536000, immutable")
+	}
+	_, err = s.client.PutObject(ctx, input)
 	if err != nil {
 		return fmt.Errorf("storage %s: PutObject failed", s.name)
 	}
@@ -108,6 +121,9 @@ func (s *S3) PresignGetURL(ctx context.Context, key, filename string, ttl time.D
 	}
 	if ttl <= 0 || ttl > s.ttl {
 		ttl = s.ttl
+	}
+	if s.cdn.enabled() {
+		return s.cdn.sign(*name, ttl, time.Now())
 	}
 	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: name}
 	if filename != "" {
@@ -141,6 +157,12 @@ func (s *S3) DeleteObject(ctx context.Context, key string) error {
 }
 
 func (s *S3) HealthCheck(ctx context.Context) (time.Duration, error) { return remoteProbe(ctx, s) }
+
+func (s *S3) cdnProbeSigner() (*cdnSigner, string) { return s.cdn, s.prefix }
+
+type cdnProbeProvider interface {
+	cdnProbeSigner() (*cdnSigner, string)
+}
 
 func remoteProbe(ctx context.Context, provider StorageProvider) (elapsed time.Duration, result error) {
 	start := time.Now()
@@ -176,6 +198,44 @@ func remoteProbe(ctx context.Context, provider StorageProvider) (elapsed time.Du
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256))
 	if err != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(body, payload) {
 		return 0, fmt.Errorf("signed probe GET failed (HTTP %d or invalid body)", resp.StatusCode)
+	}
+	if cp, ok := provider.(cdnProbeProvider); ok {
+		if cdn, prefix := cp.cdnProbeSigner(); cdn.enabled() {
+			// Verify HTTP Range (resume download) support on CDN.
+			rangeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, signed, nil)
+			if err != nil {
+				return 0, errors.New("invalid range probe URL")
+			}
+			rangeReq.Header.Set("Range", "bytes=0-6")
+			rangeResp, err := httpClient.Do(rangeReq)
+			if err != nil {
+				return 0, errors.New("CDN Range probe failed")
+			}
+			rangeBody, rerr := io.ReadAll(io.LimitReader(rangeResp.Body, 64))
+			rangeResp.Body.Close()
+			if rerr != nil || rangeResp.StatusCode != http.StatusPartialContent || !bytes.Equal(rangeBody, payload[:7]) {
+				return 0, fmt.Errorf("CDN does not support Range resume (expected HTTP 206 with 7 bytes, got HTTP %d); enable Range回源 in CDN console", rangeResp.StatusCode)
+			}
+			// Verify unsigned URL is rejected when CDN edge auth is enabled.
+			if cdn.requiresAuth() {
+				fullKey := key
+				if prefix != "" {
+					fullKey = prefix + "/" + key
+				}
+				rawReq, err := http.NewRequestWithContext(ctx, http.MethodGet, cdn.unsignedURL(fullKey), nil)
+				if err != nil {
+					return 0, errors.New("invalid unsigned probe URL")
+				}
+				rawResp, err := httpClient.Do(rawReq)
+				if err != nil {
+					return 0, errors.New("CDN unsigned security probe failed")
+				}
+				rawResp.Body.Close()
+				if rawResp.StatusCode == http.StatusOK || rawResp.StatusCode == http.StatusPartialContent {
+					return 0, fmt.Errorf("CDN security warning: unsigned URL returned HTTP %d; enable URL auth and private bucket origin in CDN console", rawResp.StatusCode)
+				}
+			}
+		}
 	}
 	return 0, nil
 }

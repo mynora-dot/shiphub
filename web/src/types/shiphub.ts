@@ -2,6 +2,7 @@ export type Platform = 'android' | 'ios' | 'macos' | 'windows' | 'linux';
 export type StoreScope = 'app_exclusive' | 'shared';
 export type StoreCategory = 'theme' | 'font' | 'plugin' | 'rule';
 export type StorageType = 'local' | 'aliyun-oss' | 'cloudflare-r2' | 'tencent-cos' | 's3';
+export type CDNAuthMode = '' | 'none' | 'aliyun-type-a' | 'tencent-type-a';
 export type Channel = 'stable' | 'beta';
 export const PLATFORMS: Platform[] = ['android', 'ios', 'macos', 'windows', 'linux'];
 
@@ -35,6 +36,9 @@ export interface StoragePolicy {
   auto_oss_threshold_mb: number;
   default_large_storage: string;
   local_cache_max_mb: number;
+  download_rate_limit_per_min?: number;
+  download_burst_per_hour?: number;
+  max_sign_ttl_seconds?: number;
 }
 
 export interface StorageProviderConfig {
@@ -44,6 +48,8 @@ export interface StorageProviderConfig {
   bucket?: string;
   prefix?: string;
   domain?: string;
+  cdn_auth_mode?: CDNAuthMode;
+  cdn_auth_param?: string;
   secret_ref?: string;
   sign_ttl?: string;
   enabled: boolean;
@@ -53,9 +59,11 @@ export interface StorageProviderItem extends StorageProviderConfig {
   id: string;
   name: string;
   key_id_hint?: string;
+  cdn_key_hint?: string;
   access_key_id?: string;
   access_key_secret?: string;
   session_token?: string;
+  cdn_auth_key?: string;
   latency_ms?: number;
   probe_error?: string;
 }

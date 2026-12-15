@@ -48,9 +48,15 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, signed string) e
 	storageRevision := storage.Fingerprint(cfg.StorageProviders[asset.Storage])
 	if asset.Storage != "local" && asset.Status == "synced" && asset.ProviderRevision == storageRevision {
 		if provider, err := s.Storage.Get(cfg, asset.Storage); err == nil {
-			location, err := provider.PresignGetURL(r.Context(), asset.Key, asset.Filename, 0)
+			var maxTTL time.Duration
+			if cfg.StoragePolicy.MaxSignTTLSeconds > 0 {
+				maxTTL = time.Duration(cfg.StoragePolicy.MaxSignTTLSeconds) * time.Second
+			}
+			location, err := provider.PresignGetURL(r.Context(), asset.Key, asset.Filename, maxTTL)
 			if err == nil {
 				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Referrer-Policy", "no-referrer")
+				w.Header().Set("Accept-Ranges", "bytes")
 				w.Header().Set("Location", location)
 				w.WriteHeader(http.StatusFound)
 				if r.Method == http.MethodGet && s.Metrics != nil {

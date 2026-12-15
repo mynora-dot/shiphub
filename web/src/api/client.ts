@@ -101,6 +101,7 @@ interface StorageDTO {
   storage_policy: StoragePolicy;
   storage_providers: Record<string, StorageProviderConfig>;
   credential_hints?: Record<string, string>;
+  cdn_key_hints?: Record<string, string>;
   cache: {
     size_bytes: number;
     max_bytes: number;
@@ -193,7 +194,10 @@ export const apiClient = {
     return {
       policy: dto.storage_policy, cacheBytes: dto.cache.size_bytes,
       providers: Object.entries(dto.storage_providers).map(([id, p]) => ({
-        id, name: id === 'local' ? '本地存储' : id, key_id_hint: dto.credential_hints?.[id], ...p,
+        id, name: id === 'local' ? '本地存储' : id,
+        key_id_hint: dto.credential_hints?.[id],
+        cdn_key_hint: dto.cdn_key_hints?.[id],
+        ...p,
       })),
       cacheFiles: dto.cache.files.map((file) => ({
         key: file.object_key, app_id: file.object_key.split('/')[1] ?? '', size_mb: file.size_bytes / (1024 * 1024),
@@ -203,12 +207,19 @@ export const apiClient = {
     };
   },
   storagePolicy: (policy: Partial<StoragePolicy>) => write<StoragePolicy>('/storage/policy', 'POST', policy),
-  storageProvider: ({ id, type, endpoint, region, bucket, prefix, domain, secret_ref, sign_ttl, enabled, access_key_id, access_key_secret, session_token }: StorageProviderItem) =>
+  storageProvider: ({
+    id, type, endpoint, region, bucket, prefix, domain, cdn_auth_mode, cdn_auth_param,
+    secret_ref, sign_ttl, enabled, access_key_id, access_key_secret, session_token, cdn_auth_key,
+  }: StorageProviderItem) =>
     write<{ id: string; provider: StorageProviderConfig }>('/storage/providers', 'POST', {
-      id, type, endpoint, region, bucket, prefix, domain, secret_ref, sign_ttl, enabled,
+      id, type, endpoint, region, bucket, prefix, domain,
+      cdn_auth_mode: cdn_auth_mode || undefined,
+      cdn_auth_param: cdn_auth_param || undefined,
+      secret_ref, sign_ttl, enabled,
       access_key_id: access_key_id || undefined,
       access_key_secret: access_key_secret || undefined,
       session_token: session_token || undefined,
+      cdn_auth_key: cdn_auth_key || undefined,
     }),
   deleteStorageProvider: (id: string) => write<{ deleted: string }>(`/storage/providers/${segment(id)}`, 'DELETE'),
   probe: (id: string) => write<{ ok: boolean; latency_ms: number; error: string }>(`/storage/providers/${segment(id)}/test`, 'POST'),

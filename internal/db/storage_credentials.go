@@ -18,7 +18,9 @@ type StorageCredentialRecord struct {
 	AccessKeyIDEnc     []byte
 	AccessKeySecretEnc []byte
 	SessionTokenEnc    []byte
+	CDNAuthKeyEnc      []byte
 	KeyIDHint          string
+	CDNKeyHint         string
 	UpdatedAt          time.Time
 }
 
@@ -117,6 +119,68 @@ func (d *DB) UpsertStorageCredentials(ctx context.Context, hmacSecret []byte, pr
 	return hint, err
 }
 
+func (d *DB) UpsertStorageCDNKey(ctx context.Context, hmacSecret []byte, providerID, cdnAuthKey string) (string, error) {
+	cdnAuthKey = strings.TrimSpace(cdnAuthKey)
+	if cdnAuthKey == "" {
+		_, err := d.Write.ExecContext(ctx, `
+			UPDATE storage_credentials
+			SET cdn_auth_key_enc = NULL, cdn_key_hint = '', updated_at = CURRENT_TIMESTAMP
+			WHERE provider_id = ?`, providerID)
+		return "", err
+	}
+	cdnEnc, err := encryptStorageField(hmacSecret, providerID, "cdn_auth_key", cdnAuthKey)
+	if err != nil {
+		return "", err
+	}
+	hint := MaskAccessKey(cdnAuthKey)
+	res, err := d.Write.ExecContext(ctx, `
+		UPDATE storage_credentials
+		SET cdn_auth_key_enc = ?, cdn_key_hint = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE provider_id = ?`, cdnEnc, hint, providerID)
+	if err != nil {
+		return "", err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		// Provider might use .env for OSS credentials while storing CDN key in DB.
+		_, err = d.Write.ExecContext(ctx, `
+			INSERT INTO storage_credentials (provider_id, access_key_id_enc, access_key_secret_enc, session_token_enc, key_id_hint, cdn_auth_key_enc, cdn_key_hint, updated_at)
+			VALUES (?, X'', X'', NULL, '', ?, ?, CURRENT_TIMESTAMP)`,
+			providerID, cdnEnc, hint)
+		if err != nil {
+			return "", err
+		}
+	}
+	return hint, nil
+}
+
+func (d *DB) GetStorageCDNKey(ctx context.Context, hmacSecret []byte, providerID string) (string, error) {
+	var cdnEnc []byte
+	err := d.Read.QueryRowContext(ctx,
+		`SELECT cdn_auth_key_enc FROM storage_credentials WHERE provider_id = ?`,
+		providerID).Scan(&cdnEnc)
+	if err != nil {
+		return "", err
+	}
+	return decryptStorageField(hmacSecret, providerID, "cdn_auth_key", cdnEnc)
+}
+
+func (d *DB) ListStorageCDNKeyHints(ctx context.Context) (map[string]string, error) {
+	rows, err := d.Read.QueryContext(ctx, `SELECT provider_id, cdn_key_hint FROM storage_credentials WHERE cdn_key_hint != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, hint string
+		if err := rows.Scan(&id, &hint); err != nil {
+			return nil, err
+		}
+		out[id] = hint
+	}
+	return out, rows.Err()
+}
+
 func (d *DB) GetStorageCredentials(ctx context.Context, hmacSecret []byte, providerID string) (keyID, keySecret, sessionToken string, err error) {
 	var idEnc, secEnc, sessEnc []byte
 	err = d.Read.QueryRowContext(ctx,
@@ -124,6 +188,9 @@ func (d *DB) GetStorageCredentials(ctx context.Context, hmacSecret []byte, provi
 		providerID).Scan(&idEnc, &secEnc, &sessEnc)
 	if err != nil {
 		return "", "", "", err
+	}
+	if len(idEnc) == 0 || len(secEnc) == 0 {
+		return "", "", "", nil
 	}
 	keyID, err = decryptStorageField(hmacSecret, providerID, "access_key_id", idEnc)
 	if err != nil {
@@ -138,7 +205,7 @@ func (d *DB) GetStorageCredentials(ctx context.Context, hmacSecret []byte, provi
 }
 
 func (d *DB) ListStorageCredentialHints(ctx context.Context) (map[string]string, error) {
-	rows, err := d.Read.QueryContext(ctx, `SELECT provider_id, key_id_hint FROM storage_credentials`)
+	rows, err := d.Read.QueryContext(ctx, `SELECT provider_id, key_id_hint FROM storage_credentials WHERE key_id_hint != ''`)
 	if err != nil {
 		return nil, err
 	}

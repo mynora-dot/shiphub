@@ -35,21 +35,26 @@ type Config struct {
 }
 
 type Policy struct {
-	AutoOSSThresholdMB  int64  `yaml:"auto_oss_threshold_mb" json:"auto_oss_threshold_mb"`
-	DefaultLargeStorage string `yaml:"default_large_storage" json:"default_large_storage"`
-	LocalCacheMaxMB     int64  `yaml:"local_cache_max_mb" json:"local_cache_max_mb"`
+	AutoOSSThresholdMB      int64  `yaml:"auto_oss_threshold_mb" json:"auto_oss_threshold_mb"`
+	DefaultLargeStorage     string `yaml:"default_large_storage" json:"default_large_storage"`
+	LocalCacheMaxMB         int64  `yaml:"local_cache_max_mb" json:"local_cache_max_mb"`
+	DownloadRateLimitPerMin int    `yaml:"download_rate_limit_per_min,omitempty" json:"download_rate_limit_per_min,omitempty"`
+	DownloadBurstPerHour    int    `yaml:"download_burst_per_hour,omitempty" json:"download_burst_per_hour,omitempty"`
+	MaxSignTTLSeconds       int    `yaml:"max_sign_ttl_seconds,omitempty" json:"max_sign_ttl_seconds,omitempty"`
 }
 
 type Provider struct {
-	Type      string `yaml:"type" json:"type"`
-	Enabled   bool   `yaml:"enabled" json:"enabled"`
-	Endpoint  string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
-	Region    string `yaml:"region,omitempty" json:"region,omitempty"`
-	Bucket    string `yaml:"bucket,omitempty" json:"bucket,omitempty"`
-	Prefix    string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
-	Domain    string `yaml:"domain,omitempty" json:"domain,omitempty"`
-	SecretRef string `yaml:"secret_ref,omitempty" json:"secret_ref,omitempty"`
-	SignTTL   string `yaml:"sign_ttl,omitempty" json:"sign_ttl,omitempty"`
+	Type         string `yaml:"type" json:"type"`
+	Enabled      bool   `yaml:"enabled" json:"enabled"`
+	Endpoint     string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	Region       string `yaml:"region,omitempty" json:"region,omitempty"`
+	Bucket       string `yaml:"bucket,omitempty" json:"bucket,omitempty"`
+	Prefix       string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
+	Domain       string `yaml:"domain,omitempty" json:"domain,omitempty"`
+	CDNAuthMode  string `yaml:"cdn_auth_mode,omitempty" json:"cdn_auth_mode,omitempty"`
+	CDNAuthParam string `yaml:"cdn_auth_param,omitempty" json:"cdn_auth_param,omitempty"`
+	SecretRef    string `yaml:"secret_ref,omitempty" json:"secret_ref,omitempty"`
+	SignTTL      string `yaml:"sign_ttl,omitempty" json:"sign_ttl,omitempty"`
 }
 
 func (p Provider) TTL() time.Duration {
@@ -224,6 +229,15 @@ func (c *Config) Validate() error {
 	if !validMB(c.StoragePolicy.AutoOSSThresholdMB) || !validMB(c.StoragePolicy.LocalCacheMaxMB) || c.StoragePolicy.LocalCacheMaxMB == 0 {
 		return errors.New("storage_policy: invalid size in MB")
 	}
+	if c.StoragePolicy.DownloadRateLimitPerMin < 0 || c.StoragePolicy.DownloadRateLimitPerMin > 10000 {
+		return errors.New("storage_policy.download_rate_limit_per_min: must be between 0 and 10000")
+	}
+	if c.StoragePolicy.DownloadBurstPerHour < 0 || c.StoragePolicy.DownloadBurstPerHour > 100000 {
+		return errors.New("storage_policy.download_burst_per_hour: must be between 0 and 100000")
+	}
+	if c.StoragePolicy.MaxSignTTLSeconds < 0 || c.StoragePolicy.MaxSignTTLSeconds > 1800 {
+		return errors.New("storage_policy.max_sign_ttl_seconds: must be between 0 and 1800")
+	}
 	local := c.StorageProviders["local"]
 	if !local.Enabled || local.Type != "local" {
 		return errors.New("storage_providers.local: an enabled local provider is required")
@@ -241,12 +255,23 @@ func (c *Config) Validate() error {
 		if p.Domain != "" && !validURL(p.Domain) {
 			return fmt.Errorf("storage_providers.%s.domain: invalid URL", name)
 		}
+		switch p.CDNAuthMode {
+		case "", "none", "aliyun-type-a", "tencent-type-a":
+		default:
+			return fmt.Errorf("storage_providers.%s.cdn_auth_mode: unsupported mode", name)
+		}
+		if p.CDNAuthMode != "" && p.Domain == "" {
+			return fmt.Errorf("storage_providers.%s.domain: required when cdn_auth_mode is enabled", name)
+		}
+		if p.CDNAuthParam != "" && !envKey.MatchString(p.CDNAuthParam) {
+			return fmt.Errorf("storage_providers.%s.cdn_auth_param: invalid query parameter name", name)
+		}
 		if p.Prefix != "" && !Path(strings.TrimSuffix(p.Prefix, "/")) {
 			return fmt.Errorf("storage_providers.%s.prefix: invalid object prefix", name)
 		}
 		switch p.Type {
 		case "local":
-			if name != "local" || p.Endpoint != "" || p.SecretRef != "" || p.Prefix != "" {
+			if name != "local" || p.Endpoint != "" || p.SecretRef != "" || p.Prefix != "" || p.CDNAuthMode != "" || p.CDNAuthParam != "" {
 				return fmt.Errorf("storage_providers.%s: invalid local provider settings", name)
 			}
 		case "aliyun-oss", "cloudflare-r2", "tencent-cos", "s3":

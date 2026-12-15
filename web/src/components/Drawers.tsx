@@ -5,7 +5,7 @@ import { useResource } from '../api/useResource';
 import { cmpSemver, formatTime, parseReleaseFilename } from '../lib/utils';
 import { PLATFORMS } from '../types/shiphub';
 import type {
-  AppItem, AppModules, Channel, CrashReportItem, DocFileItem, DocProject, GitHubTokenItem, MinimumVersions, Platform,
+  AppItem, AppModules, CDNAuthMode, Channel, CrashReportItem, DocFileItem, DocProject, GitHubTokenItem, MinimumVersions, Platform,
   ReleaseItem, StorageProviderItem, StorageType, StoreAssetItem, StoreCategory,
 } from '../types/shiphub';
 import { ConfirmDialog, Drawer, ItemIcon, Pill, ResourceNotice } from './ui';
@@ -452,15 +452,18 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
   onSave: (provider: StorageProviderItem, isEdit: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
-  const [provider, setProvider] = useState<StorageProviderItem>(editing ?? { id: '', name: '', type: 'cloudflare-r2', sign_ttl: '30m', enabled: true });
+  const [provider, setProvider] = useState<StorageProviderItem>(editing ?? { id: '', name: '', type: 'aliyun-oss', sign_ttl: '15m', enabled: true });
   const [keyId, setKeyId] = useState('');
   const [keySecret, setKeySecret] = useState('');
+  const [cdnAuthKey, setCdnAuthKey] = useState('');
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<unknown>;
   } | null>(null);
   const { pending, error, run } = useAction();
   const set = (patch: Partial<StorageProviderItem>) => setProvider((previous) => ({ ...previous, ...patch }));
   const local = provider.type === 'local';
+  const cdnMode = provider.cdn_auth_mode ?? '';
+  const needsCDNKey = cdnMode === 'aliyun-type-a' || cdnMode === 'tencent-type-a';
   const close = () => { if (!pending) onClose(); };
   return <Drawer open title={editing ? `编辑存储驱动：${editing.id}` : '新增 OSS 存储驱动'} onClose={close}
     footer={<><button className="sh-btn" disabled={pending} onClick={close}>取消</button>
@@ -474,11 +477,13 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
       }
       const result: StorageProviderItem = local
         ? { id: provider.id, type: provider.type, name: provider.name, sign_ttl: provider.sign_ttl, enabled: true }
-        : { ...provider, access_key_id: keyId.trim(), access_key_secret: keySecret.trim() };
+        : { ...provider, access_key_id: keyId.trim(), access_key_secret: keySecret.trim(), cdn_auth_key: cdnAuthKey.trim() };
       if (editing) {
         setPendingConfirm({
           title: `确认保存对存储驱动「${editing.id}」的修改？`,
-          description: keyId.trim() ? '保存后会更新数据库加密密钥并热重载存储驱动实例。' : '保存后会原子回写 apps.yaml 并热重载存储驱动。',
+          description: keyId.trim() || cdnAuthKey.trim()
+            ? '保存后会更新数据库加密密钥并热重载存储驱动实例。'
+            : '保存后会原子回写 apps.yaml 并热重载存储驱动。',
           confirmText: '确认保存',
           action: () => onSave(result, true),
         });
@@ -499,8 +504,26 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
           <Field label="Region"><input className="sh-input font-mono" required placeholder="auto / cn-hongkong" value={provider.region ?? ''} onChange={(e) => set({ region: e.target.value })} /></Field>
           <Field label="Bucket"><input className="sh-input font-mono" required value={provider.bucket ?? ''} onChange={(e) => set({ bucket: e.target.value })} /></Field>
           <Field label="对象前缀（可选）"><input className="sh-input font-mono" value={provider.prefix ?? ''} onChange={(e) => set({ prefix: e.target.value })} /></Field>
-          <Field label="加速域名（可选）"><input className="sh-input font-mono" type="url" placeholder="https://r2.yourdomain.com" value={provider.domain ?? ''} onChange={(e) => set({ domain: e.target.value })} /></Field>
-          <Field label="签名 TTL"><input className="sh-input font-mono" placeholder="30m" value={provider.sign_ttl ?? ''} onChange={(e) => set({ sign_ttl: e.target.value })} /></Field>
+          <Field label="加速域名（启用 CDN 时必填）"><input className="sh-input font-mono" type="url" required={cdnMode !== ''} placeholder="https://dl.yourdomain.com" value={provider.domain ?? ''} onChange={(e) => set({ domain: e.target.value })} /></Field>
+          <Field label="签名 TTL（建议 CDN 设为 10m–15m）"><input className="sh-input font-mono" placeholder="15m" value={provider.sign_ttl ?? ''} onChange={(e) => set({ sign_ttl: e.target.value })} /></Field>
+          <Field label="中国大陆 CDN 边缘鉴权模式">
+            <select className="sh-select" value={cdnMode} onChange={(e) => set({ cdn_auth_mode: e.target.value as CDNAuthMode })}>
+              <option value="">关闭（使用 OSS/S3 原生预签名）</option>
+              <option value="aliyun-type-a">阿里云 CDN / ESA（Type A 鉴权）</option>
+              <option value="tencent-type-a">腾讯云 CDN / EdgeOne（Type A 鉴权）</option>
+              <option value="none">纯 CDN 无边缘鉴权（需配合防盗链）</option>
+            </select>
+          </Field>
+          {needsCDNKey && <>
+            <Field label={editing?.cdn_key_hint ? `CDN 鉴权密钥（当前 ${editing.cdn_key_hint}，留空不变）` : 'CDN 鉴权密钥（加密存入数据库）'}>
+              <input type="password" className="sh-input font-mono" placeholder={editing?.cdn_key_hint ? '留空保持原密钥' : '与 CDN 控制台 URL 鉴权主密钥一致'}
+                value={cdnAuthKey} onChange={(e) => setCdnAuthKey(e.target.value)} />
+            </Field>
+            <Field label="鉴权参数名（可选）">
+              <input className="sh-input font-mono" placeholder={cdnMode === 'aliyun-type-a' ? '默认 auth_key' : '默认 sign'}
+                value={provider.cdn_auth_param ?? ''} onChange={(e) => set({ cdn_auth_param: e.target.value.trim() })} />
+            </Field>
+          </>}
           <Field label={editing?.key_id_hint ? `AccessKey ID（当前 ${editing.key_id_hint}，留空不变）` : 'AccessKey ID（加密存入数据库）'}>
             <input className="sh-input font-mono" placeholder={editing?.key_id_hint ? '留空保持原密钥' : 'LTAI... / R2 Access Key ID'} value={keyId} onChange={(e) => setKeyId(e.target.value)} />
           </Field>
@@ -512,6 +535,13 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
         </>}
         {local && <Field label="签名 TTL"><input className="sh-input font-mono" placeholder="30m" value={provider.sign_ttl ?? ''} onChange={(e) => set({ sign_ttl: e.target.value })} /></Field>}
       </div>
+      {!local && cdnMode !== '' && <div className="sh-card text-xs flex flex-col gap-1" style={{ color: 'var(--text-muted)' }}>
+        <strong style={{ color: 'var(--text)' }}>CDN 控制台必配项（保存后点“探针测速”自动校验）</strong>
+        <span>1. 开启「私有 Bucket 回源授权」，保持对象存储为私有读；</span>
+        <span>2. 开启「Range 回源（分片回源）」以支持断点续传（探针将自动验证 HTTP 206）；</span>
+        <span>3. 缓存规则中「忽略鉴权参数」作为缓存 Key，确保边缘高命中率；</span>
+        <span>4. 开启「用量封顶 / 带宽封顶」与单 IP 限频，避免被刷流量。</span>
+      </div>}
       {!local && <Check label="启用驱动" checked={provider.enabled} onChange={(enabled) => set({ enabled })} />}
     </form>
     {editing && !local && <div className="sh-card flex items-center gap-2 flex-wrap">

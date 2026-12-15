@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -18,11 +19,16 @@ import (
 type AliOSS struct {
 	name, bucket, prefix string
 	client, signer       *oss.Client
+	cdn                  *cdnSigner
 	ttl                  time.Duration
 }
 
-func newAliOSS(name string, cfg config.Provider, resolve CredentialResolver) (*AliOSS, error) {
+func newAliOSS(name string, cfg config.Provider, resolve CredentialResolver, resolveCDN CDNKeyResolver) (*AliOSS, error) {
 	id, secret, session, err := credentialsFor(name, cfg, resolve)
+	if err != nil {
+		return nil, err
+	}
+	cdn, err := newCDNSigner(name, cfg, resolveCDN)
 	if err != nil {
 		return nil, err
 	}
@@ -38,11 +44,11 @@ func newAliOSS(name string, cfg config.Provider, resolve CredentialResolver) (*A
 	}
 	client := makeClient(cfg.Endpoint, false)
 	signer := client
-	if cfg.Domain != "" {
+	if cfg.Domain != "" && !cdn.enabled() {
 		signer = makeClient(cfg.Domain, true)
 	}
 	return &AliOSS{name: name, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/"),
-		client: client, signer: signer, ttl: cfg.TTL()}, nil
+		client: client, signer: signer, cdn: cdn, ttl: cfg.TTL()}, nil
 }
 
 func (a *AliOSS) Name() string   { return a.name }
@@ -64,9 +70,16 @@ func (a *AliOSS) PutObject(ctx context.Context, key string, body io.Reader, size
 	if err != nil {
 		return err
 	}
-	_, err = a.client.PutObject(ctx, &oss.PutObjectRequest{
+	req := &oss.PutObjectRequest{
 		Bucket: &a.bucket, Key: k, ContentLength: &size, ContentType: &contentType, Body: body,
-	})
+	}
+	if !strings.HasPrefix(key, "probe/") {
+		disp := Disposition(path.Base(key))
+		cc := "public, max-age=31536000, immutable"
+		req.ContentDisposition = &disp
+		req.CacheControl = &cc
+	}
+	_, err = a.client.PutObject(ctx, req)
 	if err != nil {
 		return fmt.Errorf("storage %s: PutObject failed", a.name)
 	}
@@ -100,6 +113,9 @@ func (a *AliOSS) PresignGetURL(ctx context.Context, key, filename string, ttl ti
 	if ttl <= 0 || ttl > a.ttl {
 		ttl = a.ttl
 	}
+	if a.cdn.enabled() {
+		return a.cdn.sign(*k, ttl, time.Now())
+	}
 	req := &oss.GetObjectRequest{Bucket: &a.bucket, Key: k}
 	if filename != "" {
 		disposition := Disposition(filename)
@@ -124,3 +140,5 @@ func (a *AliOSS) DeleteObject(ctx context.Context, key string) error {
 }
 
 func (a *AliOSS) HealthCheck(ctx context.Context) (time.Duration, error) { return remoteProbe(ctx, a) }
+
+func (a *AliOSS) cdnProbeSigner() (*cdnSigner, string) { return a.cdn, a.prefix }
