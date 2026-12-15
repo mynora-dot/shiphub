@@ -21,6 +21,7 @@ import (
 	"shiphub/internal/docs"
 	"shiphub/internal/github"
 	"shiphub/internal/mcp"
+	"shiphub/internal/monitor"
 	"shiphub/internal/remoteconfig"
 	"shiphub/internal/scheduler"
 	"shiphub/internal/storage"
@@ -129,10 +130,14 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 		Config: cfg.Get, YAML: cfg.YAML, Storage: stores,
 		Snapshot: func(ctx context.Context, file string) error { return db.CopySnapshot(ctx, database.Read, file) },
 	}
+	monitorSvc := monitor.New(database)
+	if err := monitorSvc.LoadBlacklist(ctx); err != nil {
+		log.Error("load ip blacklist failed", "error", err)
+	}
 	r.api = &api.Server{
 		Options: api.Options{Dev: env.Dev, TrustedProxies: env.TrustedProxies, Logger: log, Health: r.health},
 		Env:     env, Config: cfg, DB: database, Storage: stores, Updates: r.updates, Docs: r.docs, Store: r.store,
-		GitHub: gh, MCP: mcpServer, Jobs: jobs, Metrics: r.metrics, Crashes: crash.Service{DB: database},
+		GitHub: gh, MCP: mcpServer, Jobs: jobs, Metrics: r.metrics, Monitor: monitorSvc, Crashes: crash.Service{DB: database},
 		RemoteConfig: remoteconfig.Service{DB: database},
 		Backup:       backupService,
 	}
@@ -141,7 +146,15 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 		return nil, err
 	}
 	r.Handler = handler
-	jobs.Run = func(c context.Context, task scheduler.Task) (string, error) { return r.sync(c, env, task) }
+	jobs.Run = func(c context.Context, task scheduler.Task) (string, error) {
+		summary, err := r.sync(c, env, task)
+		if err != nil && r.api.Monitor != nil {
+			r.api.Monitor.Notify(c, "sync_failed", task.Target+":"+task.Kind,
+				"同步任务执行失败："+task.Target,
+				"类型 "+task.Kind+"，错误："+err.Error())
+		}
+		return summary, err
+	}
 	if err := cfg.Watch(ctx, func(err error) { log.Error("apps.yaml reload failed", "error", err) }); err != nil {
 		return nil, err
 	}
@@ -215,21 +228,37 @@ func (r *Runtime) configChanged(ctx context.Context, before, after *config.Confi
 
 func (r *Runtime) maintenance(ctx context.Context, interval time.Duration) {
 	poll, purge, flush := time.NewTicker(interval), time.NewTicker(time.Hour), time.NewTicker(10*time.Second)
+	probeTick, sslTick := time.NewTicker(30*time.Minute), time.NewTicker(6*time.Hour)
 	defer poll.Stop()
 	defer purge.Stop()
 	defer flush.Stop()
+	defer probeTick.Stop()
+	defer sslTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-poll.C:
 			r.enqueue(ctx, api.Tasks(r.Config.Get(), "all", "full", "cron"))
+		case <-probeTick.C:
+			pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			r.api.ProbeRemoteProviders(pctx, r.Config.Get())
+			cancel()
+		case <-sslTick.C:
+			if r.api.Monitor != nil {
+				sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				r.api.Monitor.CheckAllSSL(sctx, r.api.Env.PublicURL, r.Config.Get(), true)
+				cancel()
+			}
 		case <-purge.C:
 			if err := r.api.CleanupCache(ctx); err != nil && ctx.Err() == nil {
 				r.log.Error("cache eviction failed", "error", err)
 			}
 			if err := r.api.Crashes.Prune(ctx); err != nil && ctx.Err() == nil {
 				r.log.Error("crash retention cleanup failed", "error", err)
+			}
+			if r.api.Monitor != nil {
+				r.api.Monitor.PruneProbes(ctx)
 			}
 		case <-flush.C:
 			if err := r.metrics.Flush(ctx); err != nil && ctx.Err() == nil {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, Globe, Plus, Search, Wrench, RefreshCw } from 'lucide-react';
+import { Lock, Globe, Plus, Search, Wrench, RefreshCw, ExternalLink } from 'lucide-react';
 import { ItemIcon, Pill } from '../components/ui';
 import type { AppItem, StorageProviderItem } from '../types/shiphub';
 
@@ -152,7 +152,12 @@ export function AppsView({
                   最低兼容 {Object.entries(app.min_supported_version).map(([platform, version]) => `${platform} ${version}`).join(' · ')}
                 </div>}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {app.enabled && app.modules?.updates && (
+                  <a href={`/download/${encodeURIComponent(app.id)}`} target="_blank" rel="noreferrer" className="sh-btn sh-btn-sm">
+                    <ExternalLink size={12} /> 下载页
+                  </a>
+                )}
                 <button className="sh-btn sh-btn-sm" disabled={busy || !app.enabled} onClick={() => onSyncApp(app.id)}>
                   <RefreshCw size={12} /> 同步
                 </button>

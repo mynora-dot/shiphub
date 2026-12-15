@@ -217,6 +217,9 @@ func (s *Server) storageTest(c *gin.Context) {
 	if err != nil {
 		message = err.Error()
 	}
+	if s.Monitor != nil && p.IsRemote() {
+		s.Monitor.RecordProbe(c.Request.Context(), name, err == nil, latency.Milliseconds(), message)
+	}
 	Success(c, http.StatusOK, gin.H{"ok": err == nil, "latency_ms": latency.Milliseconds(), "error": message})
 }
 

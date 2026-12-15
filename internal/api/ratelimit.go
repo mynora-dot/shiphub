@@ -57,13 +57,19 @@ type downloadBucket struct {
 	hourCount int
 }
 
-// downloadLimit enforces dynamic per-minute and per-hour IP rate limits on download signing
+// downloadLimit enforces IP blacklist blocking and dynamic per-minute/per-hour IP rate limits on download signing
 // to prevent CDN traffic abuse while keeping HEAD probes (used by resume-capable clients) lightweight.
-func downloadLimit(limits func() (perMinute, perHour int)) gin.HandlerFunc {
+func downloadLimit(limits func() (perMinute, perHour int), isBlocked func(string) bool, onLimited func(string)) gin.HandlerFunc {
 	var mu sync.Mutex
 	clients := make(map[string]downloadBucket)
 	lastCleanup := time.Now()
 	return func(c *gin.Context) {
+		ip := c.ClientIP()
+		if isBlocked != nil && isBlocked(ip) {
+			Failure(c, http.StatusForbidden, Forbidden, "ip address is blocked")
+			c.Abort()
+			return
+		}
 		if c.Request.Method == http.MethodHead {
 			c.Next()
 			return
@@ -79,7 +85,6 @@ func downloadLimit(limits func() (perMinute, perHour int)) gin.HandlerFunc {
 			}
 		}
 		now := time.Now()
-		ip := c.ClientIP()
 		mu.Lock()
 		if now.Sub(lastCleanup) >= 5*time.Minute {
 			for key, value := range clients {
@@ -112,6 +117,9 @@ func downloadLimit(limits func() (perMinute, perHour int)) gin.HandlerFunc {
 		}
 		mu.Unlock()
 		if !allowed {
+			if onLimited != nil {
+				onLimited(ip)
+			}
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 			Failure(c, http.StatusTooManyRequests, Limited, "download rate limit exceeded")
 			c.Abort()

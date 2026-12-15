@@ -44,7 +44,7 @@ func failure(id json.RawMessage, code int, message string) *response {
 	return &response{Version: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}}
 }
 
-func (s *Server) execute(ctx context.Context, body []byte) *response {
+func (s *Server) execute(ctx context.Context, body []byte, defaultProject string) *response {
 	var req request
 	if !json.Valid(body) {
 		return failure(nil, -32700, "Parse error")
@@ -87,7 +87,7 @@ func (s *Server) execute(ctx context.Context, body []byte) *response {
 	case "ping":
 		return success(map[string]any{})
 	case "tools/list":
-		return success(map[string]any{"tools": tools})
+		return success(map[string]any{"tools": toolsForScope(defaultProject)})
 	case "tools/call":
 		var args struct {
 			Name      string          `json:"name"`
@@ -97,7 +97,7 @@ func (s *Server) execute(ctx context.Context, body []byte) *response {
 			(len(args.Arguments) > 0 && !strings.HasPrefix(string(bytes.TrimSpace(args.Arguments)), "{")) {
 			return failure(req.ID, -32602, "Invalid tool call")
 		}
-		result, err := call(ctx, s.Docs, args.Name, args.Arguments)
+		result, err := call(ctx, s.Docs, defaultProject, args.Name, args.Arguments)
 		isError := false
 		if err != nil {
 			switch {

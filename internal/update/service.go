@@ -2,7 +2,9 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -104,7 +106,7 @@ func (s *Service) Latest(ctx context.Context, a config.App, q Query) (Result, er
 		return out, nil
 	}
 	rows, err := s.DB.Read.QueryContext(ctx, `
-		SELECT r.version,r.tag_name,r.channel,r.published_at,r.changelog,ra.id,ra.file_name,
+		SELECT r.version,r.tag_name,r.channel,r.published_at,r.changelog,r.rollout_percent,ra.id,ra.file_name,
 		ra.platform,ra.arch,ra.size_bytes,ra.sha256,ra.storage_provider,ra.file_format,ra.sha512,ra.signature,ra.source_revision
 		FROM releases r JOIN release_assets ra ON ra.release_id=r.id
 		WHERE r.app_id=? AND r.status='active' AND r.retention_pruned=0 AND (r.channel='stable' OR ?='beta')
@@ -119,10 +121,14 @@ func (s *Service) Latest(ctx context.Context, a config.App, q Query) (Result, er
 	for rows.Next() {
 		var candidate Result
 		var asset Asset
+		var rollout int
 		if err := rows.Scan(&candidate.Latest, &candidate.Tag, &candidate.Channel, &candidate.Published,
-			&candidate.Changelog, &asset.ID, &asset.FileName, &asset.Platform, &asset.Arch, &asset.Size,
+			&candidate.Changelog, &rollout, &asset.ID, &asset.FileName, &asset.Platform, &asset.Arch, &asset.Size,
 			&asset.SHA256, &asset.Storage, &asset.Format, &asset.SHA512, &asset.Signature, &asset.Revision); err != nil {
 			return out, err
+		}
+		if rollout > 0 && rollout < 100 && !inRolloutBucket(a.ID, candidate.Tag, q.Device, rollout) {
+			continue
 		}
 		version, err := config.Version(candidate.Latest)
 		if err != nil || github.SHA256(asset.SHA256) == "" {
@@ -245,6 +251,20 @@ func (s *Service) releaseDownload(ctx context.Context, id int64) (Download, erro
 	}
 	d.Open = func(ctx context.Context) (io.ReadCloser, error) { return s.GitHub.OpenAsset(ctx, repo, githubID) }
 	return d, nil
+}
+
+// inRolloutBucket deterministically maps (appID, tag, deviceID) to [0, 99]
+// so phased rollout percentages are sticky per device.
+func inRolloutBucket(appID, tag, deviceID string, percent int) bool {
+	if percent >= 100 {
+		return true
+	}
+	if percent <= 0 || strings.TrimSpace(deviceID) == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(appID + "\x00" + tag + "\x00" + strings.TrimSpace(deviceID)))
+	bucket := int(binary.BigEndian.Uint32(sum[:4]) % 100)
+	return bucket < percent
 }
 
 func validateAsset(a Download) error {

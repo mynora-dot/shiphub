@@ -29,8 +29,16 @@ type Server struct {
 }
 
 type session struct {
-	events chan []byte
-	done   chan struct{}
+	events  chan []byte
+	done    chan struct{}
+	project string
+}
+
+func requestProject(r *http.Request) string {
+	if p := strings.TrimSpace(r.URL.Query().Get("project")); p != "" {
+		return p
+	}
+	return strings.TrimSpace(r.URL.Query().Get("project_id"))
 }
 
 func (s *Server) authorized(w http.ResponseWriter, r *http.Request) bool {
@@ -72,7 +80,7 @@ func (s *Server) Streamable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unsupported MCP protocol version", http.StatusBadRequest)
 		return
 	}
-	reply, ok := s.post(w, r)
+	reply, ok := s.post(w, r, requestProject(r))
 	if !ok {
 		return
 	}
@@ -84,13 +92,13 @@ func (s *Server) Streamable(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
-func (s *Server) post(w http.ResponseWriter, r *http.Request) (*response, bool) {
+func (s *Server) post(w http.ResponseWriter, r *http.Request, defaultProject string) (*response, bool) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
 		http.Error(w, "MCP request unreadable or too large", http.StatusRequestEntityTooLarge)
 		return nil, false
 	}
-	return s.execute(r.Context(), raw), true
+	return s.execute(r.Context(), raw, defaultProject), true
 }
 
 func (s *Server) SSE(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +111,7 @@ func (s *Server) SSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := base64.RawURLEncoding.EncodeToString(nonce[:])
-	stream := &session{events: make(chan []byte, 16), done: make(chan struct{})}
+	stream := &session{events: make(chan []byte, 16), done: make(chan struct{}), project: requestProject(r)}
 	s.mu.Lock()
 	if len(s.sessions) >= 32 {
 		s.mu.Unlock()
@@ -174,7 +182,11 @@ func (s *Server) Messages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown SSE session", http.StatusNotFound)
 		return
 	}
-	reply, ok := s.post(w, r)
+	defaultProject := stream.project
+	if q := requestProject(r); q != "" {
+		defaultProject = q
+	}
+	reply, ok := s.post(w, r, defaultProject)
 	if !ok {
 		return
 	}

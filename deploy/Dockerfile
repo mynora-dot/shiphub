@@ -17,7 +17,10 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY web/embed.go ./web/embed.go
 COPY --from=web-builder /web/dist/ ./web/dist/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/shiphub ./cmd/shiphub
+ARG SHIPHUB_VERSION=dev
+ARG SHIPHUB_COMMIT=
+ARG SHIPHUB_BUILD_TIME=
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X shiphub/internal/version.Version=${SHIPHUB_VERSION} -X shiphub/internal/version.Commit=${SHIPHUB_COMMIT} -X shiphub/internal/version.BuildTime=${SHIPHUB_BUILD_TIME}" -o /out/shiphub ./cmd/shiphub
 
 FROM alpine:3.21 AS runtime
 RUN apk add --no-cache ca-certificates tzdata

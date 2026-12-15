@@ -3,7 +3,7 @@ import { ApiError, apiClient, errorText } from '../api/client';
 import type { AdminProfile } from '../types/shiphub';
 import { ResourceNotice } from './ui';
 
-export function LoginForm({ onLogin, onMock }: { onLogin: (session: AdminProfile) => void; onMock: () => void }) {
+export function LoginForm({ onLogin }: { onLogin: (session: AdminProfile) => void }) {
   const [method, setMethod] = useState<'password' | 'admin_key'>('password');
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
@@ -87,6 +87,5 @@ export function LoginForm({ onLogin, onMock }: { onLogin: (session: AdminProfile
     <button className="sh-btn min-h-11" disabled={busy} onClick={() => useMethod(!challenge && method === 'password' ? 'admin_key' : 'password')}>
       {challenge ? '返回重新登录' : method === 'password' ? '使用 Admin Key 登录' : '使用账号密码登录'}
     </button>
-    <button className="sh-btn min-h-11" disabled={busy} onClick={onMock}>进入 Mock 演示模式</button>
   </>;
 }

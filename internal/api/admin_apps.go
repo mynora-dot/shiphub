@@ -231,17 +231,18 @@ func (s *Server) minVersion(c *gin.Context) {
 }
 
 type releaseInfo struct {
-	ID          int64              `json:"id"`
-	GitHubID    int64              `json:"github_release_id"`
-	Tag         string             `json:"tag_name"`
-	Version     string             `json:"version"`
-	Channel     string             `json:"channel"`
-	Title       string             `json:"title"`
-	Changelog   string             `json:"changelog"`
-	Status      string             `json:"status"`
-	ForceUpdate bool               `json:"force_update"`
-	PublishedAt time.Time          `json:"published_at"`
-	Assets      []releaseAssetInfo `json:"assets"`
+	ID             int64              `json:"id"`
+	GitHubID       int64              `json:"github_release_id"`
+	Tag            string             `json:"tag_name"`
+	Version        string             `json:"version"`
+	Channel        string             `json:"channel"`
+	Title          string             `json:"title"`
+	Changelog      string             `json:"changelog"`
+	Status         string             `json:"status"`
+	ForceUpdate    bool               `json:"force_update"`
+	RolloutPercent int                `json:"rollout_percent"`
+	PublishedAt    time.Time          `json:"published_at"`
+	Assets         []releaseAssetInfo `json:"assets"`
 }
 
 type releaseAssetInfo struct {
@@ -264,7 +265,7 @@ func (s *Server) releases(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	rows, err := s.DB.Read.QueryContext(ctx, `SELECT id,github_release_id,tag_name,version,channel,title,changelog,status,force_update,published_at
+	rows, err := s.DB.Read.QueryContext(ctx, `SELECT id,github_release_id,tag_name,version,channel,title,changelog,status,force_update,rollout_percent,published_at
 		FROM releases WHERE app_id=? AND retention_pruned=0 ORDER BY published_at DESC,id DESC`, app.ID)
 	if err != nil {
 		fail(c, err)
@@ -275,7 +276,7 @@ func (s *Server) releases(c *gin.Context) {
 	for rows.Next() {
 		var item releaseInfo
 		if err := rows.Scan(&item.ID, &item.GitHubID, &item.Tag, &item.Version, &item.Channel, &item.Title,
-			&item.Changelog, &item.Status, &item.ForceUpdate, &item.PublishedAt); err != nil {
+			&item.Changelog, &item.Status, &item.ForceUpdate, &item.RolloutPercent, &item.PublishedAt); err != nil {
 			fail(c, err)
 			return
 		}
@@ -323,25 +324,36 @@ func (s *Server) editRelease(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Force  *bool   `json:"force_update"`
-		Status *string `json:"status"`
+		Force          *bool   `json:"force_update"`
+		Status         *string `json:"status"`
+		RolloutPercent *int    `json:"rollout_percent"`
 	}
 	if !decode(c, &in, 4<<10, false) {
 		return
 	}
-	if in.Status == nil && in.Force == nil || in.Status != nil && *in.Status != "active" && *in.Status != "yanked" {
-		invalid(c, "expected force_update or status (active or yanked)")
+	if in.Status == nil && in.Force == nil && in.RolloutPercent == nil {
+		invalid(c, "expected force_update, status, or rollout_percent")
+		return
+	}
+	if in.Status != nil && *in.Status != "active" && *in.Status != "yanked" {
+		invalid(c, "expected status active or yanked")
+		return
+	}
+	if in.RolloutPercent != nil && (*in.RolloutPercent < 1 || *in.RolloutPercent > 100) {
+		invalid(c, "rollout_percent must be between 1 and 100")
 		return
 	}
 	var out struct {
-		Force  bool   `json:"force_update"`
-		Status string `json:"status"`
+		Force          bool   `json:"force_update"`
+		Status         string `json:"status"`
+		RolloutPercent int    `json:"rollout_percent"`
 	}
 	err = s.DB.Write.QueryRowContext(c.Request.Context(), `UPDATE releases SET force_update=coalesce(?,force_update),
+		rollout_percent=coalesce(?,rollout_percent),
 		admin_yanked=CASE ? WHEN 'yanked' THEN 1 WHEN 'active' THEN 0 ELSE admin_yanked END,
 		status=CASE WHEN ?='yanked' THEN 'yanked' WHEN ?='active' AND upstream_yanked=0 AND status<>'draft'
-			THEN 'active' ELSE status END WHERE id=? AND app_id=? AND retention_pruned=0 RETURNING force_update,status`,
-		in.Force, in.Status, in.Status, in.Status, id, app.ID).Scan(&out.Force, &out.Status)
+			THEN 'active' ELSE status END WHERE id=? AND app_id=? AND retention_pruned=0 RETURNING force_update,status,rollout_percent`,
+		in.Force, in.RolloutPercent, in.Status, in.Status, in.Status, id, app.ID).Scan(&out.Force, &out.Status, &out.RolloutPercent)
 	if err != nil {
 		fail(c, err)
 		return

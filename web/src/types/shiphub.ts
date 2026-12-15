@@ -99,6 +99,7 @@ export interface ReleaseItem {
   channel: Channel;
   published_at: string;
   force_update: boolean;
+  rollout_percent?: number;
   status: 'active' | 'yanked' | 'draft';
   changelog?: string;
   assets: ReleaseAssetItem[];
@@ -355,6 +356,144 @@ export interface ConfigYAML {
   error: string;
 }
 
+export interface SystemMonitor {
+  version: {
+    current: string;
+    commit: string;
+    build_time: string;
+    repo: string;
+    go_version: string;
+    os: string;
+    arch: string;
+    started_at: string;
+    uptime_seconds: number;
+  };
+  runtime: {
+    goroutines: number;
+    mem_alloc_bytes: number;
+    mem_sys_bytes: number;
+    heap_inuse_bytes: number;
+    num_gc: number;
+  };
+  database: {
+    status: 'ok' | 'error';
+    latency_ms: number;
+    size_bytes: number;
+    wal_size_bytes: number;
+  };
+  cache: {
+    bytes: number;
+    max_bytes: number;
+  };
+  sync: {
+    queued: number;
+    running: number;
+    success_24h: number;
+    failed_24h: number;
+    last_job_at: string;
+  };
+  storage_providers: {
+    id: string;
+    type: StorageType;
+    enabled: boolean;
+    domain?: string;
+    cdn_auth_mode?: CDNAuthMode;
+  }[];
+  trends: {
+    day: string;
+    downloads: number;
+    oss_downloads: number;
+    updates: number;
+  }[];
+  top_assets: {
+    app_id: string;
+    file_name: string;
+    platform: string;
+    arch: string;
+    storage_provider: string;
+    download_count: number;
+  }[];
+  ssl: SSLStatus[];
+  probes: ProbeRecord[];
+  security: {
+    rate_limited_24h: number;
+    rate_limited_ips: {
+      ip: string;
+      count: number;
+      last_at: string;
+      blocked: boolean;
+    }[];
+    blacklist_count: number;
+  };
+  checked_at: string;
+}
+
+export interface SSLStatus {
+  host: string;
+  source: string;
+  status: 'ok' | 'warning' | 'critical' | 'expired' | 'error';
+  issuer?: string;
+  not_after?: string;
+  days_left: number;
+  error?: string;
+  checked_at: string;
+}
+
+export interface ProbeRecord {
+  id: number;
+  provider_id: string;
+  ok: boolean;
+  latency_ms: number;
+  error_message?: string;
+  checked_at: string;
+}
+
+export type AlertKind = 'feishu' | 'dingtalk' | 'wecom' | 'bark' | 'webhook';
+export type AlertEvent = 'sync_failed' | 'ssl_expiring' | 'cdn_probe_failed' | 'rate_limit';
+
+export interface AlertChannel {
+  id: number;
+  name: string;
+  kind: AlertKind;
+  webhook_url: string;
+  events: AlertEvent[];
+  enabled: boolean;
+  last_sent_at?: string;
+  last_error?: string;
+  created_at: string;
+}
+
+export interface BlacklistEntry {
+  ip: string;
+  reason: string;
+  expires_at?: string;
+  created_at: string;
+}
+
+export interface CrashGroupItem {
+  fingerprint: string;
+  app_id: string;
+  app_version: string;
+  platform: string;
+  error_message: string;
+  sample_stack: string;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  status: 'open' | 'resolved' | 'ignored';
+}
+
+export interface VersionCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url?: string;
+  published_at?: string;
+  notes?: string;
+  checked_at: string;
+  error?: string;
+}
+
 export interface ProtocolResponse {
   status: number;
   statusText: string;
@@ -371,4 +510,5 @@ export type NavView =
   | 'remoteconfig'
   | 'beta'
   | 'docs'
+  | 'monitor'
   | 'system';

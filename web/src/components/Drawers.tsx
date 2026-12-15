@@ -2,11 +2,11 @@ import { useCallback, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { apiClient, errorText, formatResponse, publicApp } from '../api/client';
 import { useResource } from '../api/useResource';
-import { cmpSemver, formatTime, parseReleaseFilename } from '../lib/utils';
+import { formatTime, parseReleaseFilename } from '../lib/utils';
 import { PLATFORMS } from '../types/shiphub';
 import type {
-  AppItem, AppModules, CDNAuthMode, Channel, CrashReportItem, DocFileItem, DocProject, GitHubTokenItem, MinimumVersions, Platform,
-  ReleaseItem, StorageProviderItem, StorageType, StoreAssetItem, StoreCategory,
+  AppItem, AppModules, CDNAuthMode, Channel, CrashReportItem, DocProject, GitHubTokenItem, MinimumVersions, Platform,
+  ReleaseItem, StorageProviderItem, StorageType, StoreAssetItem,
 } from '../types/shiphub';
 import { ConfirmDialog, Drawer, ItemIcon, Pill, ResourceNotice } from './ui';
 
@@ -180,23 +180,22 @@ function Check({ label, checked, onChange, describedBy }: { label: string; check
   </label>;
 }
 
-export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUpdateRelease }: {
+export function AppReleasesDrawer({ app, onClose, onUpdateMinVersion, onUpdateRelease }: {
   app: AppItem;
-  mock: boolean;
   onClose: Close;
   onUpdateMinVersion: (appId: string, versions: MinimumVersions) => Promise<void>;
-  onUpdateRelease: (appId: string, releaseId: number, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status'>>) => Promise<void>;
+  onUpdateRelease: (appId: string, releaseId: number, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status' | 'rollout_percent'>>) => Promise<void>;
 }) {
   const read = useCallback((signal: AbortSignal) => apiClient.releases(app.id, signal), [app.id]);
-  const resource = useResource(mock ? null : `${app.id}:${app.last_release_sync_at ?? ''}`, read);
-  const releases = mock ? app.releases : resource.data;
+  const resource = useResource(`${app.id}:${app.last_release_sync_at ?? ''}`, read);
+  const releases = resource.data;
   const [versions, setVersions] = useState(app.min_supported_version);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<unknown>;
   } | null>(null);
   const { pending, error, run } = useAction();
-  const update = async (release: ReleaseItem, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status'>>) => {
-    if (await run(() => onUpdateRelease(app.id, release.id, patch)) && !mock) resource.reload();
+  const update = async (release: ReleaseItem, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status' | 'rollout_percent'>>) => {
+    if (await run(() => onUpdateRelease(app.id, release.id, patch))) resource.reload();
   };
   return <Drawer open title={`${app.name} · 版本与更新策略`} subtitle={app.repo} onClose={onClose}>
     <ResourceNotice error={error} />
@@ -228,6 +227,29 @@ export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUp
     {releases?.map((release) => <div key={release.id} className="sh-card flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <strong className="font-mono">{release.tag_name}</strong><Pill>{release.channel}</Pill><Pill>{release.status}</Pill>
+        {release.channel === 'stable' && (
+          <label className="inline-flex items-center gap-1" title="按设备 ID 一致性哈希进行百分比灰度放量">
+            <span style={{ color: 'var(--text-muted)' }}>放量</span>
+            <select
+              className="sh-select py-0.5 px-1.5 text-xs font-mono"
+              disabled={pending || resource.loading}
+              value={release.rollout_percent ?? 100}
+              onChange={(e) => {
+                const pct = Number(e.target.value);
+                setPendingConfirm({
+                  title: `确认将 ${release.tag_name} 灰度放量调整为 ${pct}%？`,
+                  description: pct < 100
+                    ? `将仅向 ${pct}% 的稳定版设备（按 device_id 哈希）推送此版本，其余设备保持上一个全量版本。`
+                    : '调整为 100% 后将向全部稳定版设备全量推送此版本。',
+                  confirmText: '确认调整',
+                  action: () => update(release, { rollout_percent: pct }),
+                });
+              }}
+            >
+              {[10, 25, 50, 75, 100].map((v) => <option key={v} value={v}>{v}%</option>)}
+            </select>
+          </label>
+        )}
         <span className="flex-1">{formatTime(release.published_at)}</span>
         <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" disabled={pending || resource.loading} checked={release.force_update}
           onChange={(e) => {
@@ -282,8 +304,8 @@ export function AppReleasesDrawer({ app, mock, onClose, onUpdateMinVersion, onUp
 
 type UpdateFormat = 'standard' | 'electron' | 'tauri' | 'sparkle';
 
-export function UpdateSimulatorDrawer({ apps, mock, onClose }: { apps: AppItem[]; mock: boolean; onClose: Close }) {
-  const available = apps.filter((app) => app.enabled && (mock || app.modules?.updates));
+export function UpdateSimulatorDrawer({ apps, onClose }: { apps: AppItem[]; onClose: Close }) {
+  const available = apps.filter((app) => app.enabled && app.modules?.updates);
   const [appId, setAppId] = useState('');
   const [format, setFormat] = useState<UpdateFormat>('standard');
   const [current, setCurrent] = useState('0.0.0');
@@ -297,7 +319,7 @@ export function UpdateSimulatorDrawer({ apps, mock, onClose }: { apps: AppItem[]
   const desktop = ['windows', 'macos', 'linux'];
   const formatOptions: UpdateFormat[] = ['standard'];
   if (app) for (const name of ['tauri', 'electron', 'sparkle'] as const) {
-    if ((mock || app.updater_adapters[name]) && (name === 'sparkle' ? app.platforms.includes('macos') : app.platforms.some((p) => desktop.includes(p)))) formatOptions.push(name);
+    if (app.updater_adapters[name] && (name === 'sparkle' ? app.platforms.includes('macos') : app.platforms.some((p) => desktop.includes(p)))) formatOptions.push(name);
   }
   const selectedFormat = formatOptions.includes(format) ? format : 'standard';
   const supported = app?.platforms.length ? app.platforms : PLATFORMS;
@@ -334,21 +356,9 @@ export function UpdateSimulatorDrawer({ apps, mock, onClose }: { apps: AppItem[]
 
   async function send() {
     if (!app || !path || !selectedPlatform) return;
-    if (!mock) {
-      const result = await apiClient.updateCheck(path);
-      const hint = result.status === 404 && selectedFormat === 'electron' ? '当前通道没有可用的 Electron 安装包。\n\n' : '';
-      setOutput(hint + formatResponse(result));
-      return;
-    }
-    const version = selectedChannel === 'beta' ? app.latest_beta : app.latest_version;
-    const minimum = app.min_supported_version[selectedPlatform];
-    const hasUpdate = !!version && cmpSemver(version, current) > 0;
-    const force = hasUpdate && (app.force_update || !!minimum && cmpSemver(current, minimum) < 0);
-    const result = { app_id: app.id, latest_version: version, has_update: hasUpdate, force_update: force, channel: selectedChannel };
-    const body = selectedFormat === 'standard' ? JSON.stringify({ code: 0, data: result }, null, 2) : selectedFormat === 'tauri'
-      ? JSON.stringify({ version, notes: '演示版本', url: 'https://example.invalid/demo.zip' }, null, 2) : selectedFormat === 'electron'
-      ? `version: ${version}\nfiles:\n  - url: https://example.invalid/demo.exe` : `<?xml version="1.0"?><rss version="2.0"><channel><title>ShipHub Demo</title><item><title>${version}</title></item></channel></rss>`;
-    setOutput(`Mock · HTTP ${selectedFormat === 'tauri' && !hasUpdate ? '204 No Content' : `200 OK\n\n${body}`}`);
+    const result = await apiClient.updateCheck(path);
+    const hint = result.status === 404 && selectedFormat === 'electron' ? '当前通道没有可用的 Electron 安装包。\n\n' : '';
+    setOutput(hint + formatResponse(result));
   }
 
   return <Drawer open title="客户端更新检查与框架联调" onClose={onClose}>
@@ -411,44 +421,24 @@ export function AssetDetailDrawer({ asset, onClose, onCopy }: { asset: StoreAsse
   </Drawer>;
 }
 
-export function StorePublishDrawer({ apps, mock, onClose, onSync, onPublish }: {
-  apps: AppItem[]; mock: boolean; onClose: Close; onSync: (target: string) => void; onPublish: (item: StoreAssetItem) => void;
+export function StorePublishDrawer({ apps, onClose, onSync }: {
+  apps: AppItem[]; onClose: Close; onSync: (target: string) => void;
 }) {
   const [target, setTarget] = useState('all');
-  const [category, setCategory] = useState<StoreCategory>('theme');
-  const [name, setName] = useState('演示主题');
-  const [minVersion, setMinVersion] = useState('1.0.0');
-  const available = apps.filter((app) => app.enabled && (mock || app.modules?.store && app.assets_repo));
-  const scope = target === 'shared_assets' || target === 'all' ? 'shared' : 'app_exclusive';
-  return <Drawer open title={mock ? '模拟 GitOps 发布' : 'GitOps 资源发布'} onClose={onClose}>
+  const available = apps.filter((app) => app.enabled && app.modules?.store && app.assets_repo);
+  return <Drawer open title="GitOps 资源发布" onClose={onClose}>
     <Field label="同步目标"><select className="sh-select" value={target} onChange={(e) => setTarget(e.target.value)}>
-      <option value="all">所有已配置资源仓</option>{mock && <option value="shared_assets">共享资源</option>}
+      <option value="all">所有已配置资源仓</option>
       {available.map((app) => <option key={app.id} value={app.id}>{app.name} ({app.id})</option>)}
     </select></Field>
-    {mock ? <>
-      <div className={grid}>
-        <Field label="资源类型"><select className="sh-select" value={category} onChange={(e) => setCategory(e.target.value as StoreCategory)}>
-          {['theme', 'font', 'plugin', 'rule'].map((value) => <option key={value}>{value}</option>)}
-        </select></Field>
-        <Field label="资源名称"><input className="sh-input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="最低兼容版本"><input className="sh-input" value={minVersion} onChange={(e) => setMinVersion(e.target.value)} /></Field>
-      </div>
-      <button className="sh-btn sh-btn-primary self-start" disabled={!name.trim()} onClick={() => onPublish({
-        id: `custom-${Date.now()}`, app_id: scope === 'shared' ? '*' : target, scope, category, name: name.trim(), version: '1.0.0',
-        author: 'Demo', description: 'Mock 资源', platforms: ['windows', 'macos'], tags: [], min_app_version: minVersion,
-        max_app_version: null, icon: 'sparkles', icon_size_kb: 0, swatches: [], storage_provider: 'local', size_label: '220 KB',
-        download_count: 0, status: 'active', sha256: '', payload: {},
-      })}>添加演示资源</button>
-    </> : <>
-      <p className="text-xs">提交资源包及 manifest.json 到已配置仓库。索引任务会校验归属、预览和产物，再更新资源目录。</p>
-      <pre className="sh-code">{target === 'all' ? 'assets/<app_id 或 shared>/<category>/<asset_id>/manifest.json' : `assets/${target}/<category>/<asset_id>/manifest.json`}</pre>
-      <button className="sh-btn sh-btn-primary self-start" onClick={() => onSync(target)}>提交资源同步任务</button>
-    </>}
+    <p className="text-xs">提交资源包及 manifest.json 到已配置仓库。索引任务会校验归属、预览和产物，再更新资源目录。</p>
+    <pre className="sh-code">{target === 'all' ? 'assets/<app_id 或 shared>/<category>/<asset_id>/manifest.json' : `assets/${target}/<category>/<asset_id>/manifest.json`}</pre>
+    <button className="sh-btn sh-btn-primary self-start" onClick={() => onSync(target)}>提交资源同步任务</button>
   </Drawer>;
 }
 
-export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, onDelete }: {
-  editing: StorageProviderItem | null; providers: StorageProviderItem[]; mock: boolean; onClose: Close;
+export function ProviderFormDrawer({ editing, providers, onClose, onSave, onDelete }: {
+  editing: StorageProviderItem | null; providers: StorageProviderItem[]; onClose: Close;
   onSave: (provider: StorageProviderItem, isEdit: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
@@ -497,7 +487,6 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
         <Field label="协议类型"><select className="sh-select" value={provider.type} disabled={local} onChange={(e) => set({ type: e.target.value as StorageType })}>
           {local && <option value="local">local</option>}{['cloudflare-r2', 'aliyun-oss', 'tencent-cos', 's3'].map((type) => <option key={type}>{type}</option>)}
         </select></Field>
-        {mock && <Field label="显示名称"><input className="sh-input" value={provider.name} onChange={(e) => set({ name: e.target.value })} /></Field>}
         {!local && <>
           <Field label="Endpoint"><input className="sh-input font-mono" type="url" required placeholder="https://…" value={provider.endpoint ?? ''}
             onChange={(e) => set({ endpoint: e.target.value })} /></Field>
@@ -574,27 +563,115 @@ export function ProviderFormDrawer({ editing, providers, mock, onClose, onSave, 
   </Drawer>;
 }
 
-export function McpConfigDrawer({ mock, onClose, onCopy }: { mock: boolean; onClose: Close; onCopy: Copy }) {
-  const config = (path: string) => JSON.stringify({ mcpServers: { 'shiphub-docs': {
-    url: `${window.location.origin}${path}`, headers: { Authorization: 'Bearer <SHIPHUB_MCP_TOKEN>' },
-  } } }, null, 2);
-  const http = config('/mcp');
-  return <Drawer open title="AI 工具连接配置" onClose={onClose}
-    footer={<button className="sh-btn sh-btn-primary" onClick={() => onCopy(http, '已复制 MCP 连接配置')}>复制 Streamable HTTP 配置</button>}>
-    <p className="text-xs">{mock ? '以下是演示配置。' : '请使用服务端配置的 SHIPHUB_MCP_TOKEN 替换占位符。修改该变量后需重启服务。'}</p>
-    <div className="text-xs">Streamable HTTP</div><pre className="sh-code">{http}</pre>
-    <div className="text-xs">SSE</div><pre className="sh-code">{config('/mcp/sse')}</pre>
+const SKILL_TEMPLATE = `---
+name: shiphub-docs
+description: Query project architecture, specs, and shared engineering docs from ShipHub MCP. Use whenever the user asks about project docs, design specs, APIs, changelogs, or cross-project conventions, and automatically resolve which ShipHub project applies to the current conversation.
+---
+
+# ShipHub Docs — 按项目检索与阅读文档
+
+当你使用 \`shiphub-docs\` MCP 工具检索或阅读项目文档时，严格按以下步骤先锁定 \`project_id\`，再查文档，避免跨项目搜串。
+
+## 第一步：确定当前对话对应的 \`project_id\`（按优先级）
+
+1. **对话中显式点名**：如果用户明确提到了项目名/仓库名（例如“查 NoraMusic 的架构”或“查全局规范”）：
+   - 全局规范直接使用 \`project_id = "global"\`。
+   - 指定项目时调用 \`resolve_project(hint="<用户提到的项目名>")\` 锁定 \`project_id\`。
+2. **工作区声明文件**：如果当前工作区根目录存在 \`.shiphub.json\`，读取其中的 \`project_id\` 字段。
+3. **Git 仓库自动推导（最常用，零配置）**：
+   - 运行 \`git remote get-url origin\` 获取远程地址（如 \`https://github.com/owner/repo.git\` 或 \`git@github.com:owner/repo.git\`）。
+   - 调用 \`resolve_project(repo="<origin_url>", hint="<当前目录名>")\`，一次获取精确的 \`project_id\` 和文档目录树。
+4. **兜底确认**：如果以上都未命中，调用 \`list_projects\` 列出所有已索引项目，请用户确认或按上下文选择。
+
+## 第二步：携带 \`project_id\` 精准检索与分段阅读
+
+1. **先看目录或检索**：
+   - 已知项目但不知文档路径：调用 \`get_project_overview(project_id)\` 查看文档树（\`resolve_project\` 返回结果已包含文档树，无需重复调用）。
+   - 按关键词查细节：调用 \`search_docs(query, project_id)\`，**始终传入已锁定的 \`project_id\`**；需要查跨项目通用规范时再额外查 \`project_id="global"\`。
+2. **分段阅读正文**：
+   - 调用 \`read_doc(project_id, path, start_line, end_line)\` 按需读取，避免一次性拉取超大文档。
+`;
+
+export function McpConfigDrawer({ projects, onClose, onCopy }: { projects: DocProject[]; onClose: Close; onCopy: Copy }) {
+  const [tab, setTab] = useState<'global' | 'project' | 'skill'>('global');
+  const [selectedProject, setSelectedProject] = useState(projects[0]?.project_id ?? '');
+  const project = projects.find((p) => p.project_id === selectedProject) ?? projects[0];
+  const buildConfig = (path: string, name = 'shiphub-docs') => JSON.stringify({
+    mcpServers: {
+      [name]: {
+        url: `${window.location.origin}${path}`,
+        headers: { Authorization: 'Bearer <SHIPHUB_MCP_TOKEN>' },
+      },
+    },
+  }, null, 2);
+
+  const globalHttp = buildConfig('/mcp');
+  const projectPath = project ? `/mcp?project=${encodeURIComponent(project.project_id)}` : '/mcp?project=<project_id>';
+  const projectHttp = buildConfig(projectPath);
+  const shiphubJson = JSON.stringify({ project_id: project?.project_id ?? '<project_id>' }, null, 2);
+
+  const primaryCopy = tab === 'global'
+    ? { label: '复制全局 MCP 配置', text: globalHttp, msg: '已复制全局 MCP 配置' }
+    : tab === 'project'
+      ? { label: '复制单项目 MCP 配置', text: projectHttp, msg: '已复制单项目绑定 MCP 配置' }
+      : { label: '复制 SKILL.md 全文', text: SKILL_TEMPLATE, msg: '已复制 shiphub-docs SKILL.md' };
+
+  return <Drawer open title="AI 工具连接与 Skill 配置" onClose={onClose}
+    footer={<button className="sh-btn sh-btn-primary" onClick={() => onCopy(primaryCopy.text, primaryCopy.msg)}>{primaryCopy.label}</button>}>
+    <div className="flex items-center gap-1.5 flex-wrap">
+      <button className={`sh-btn sh-btn-sm ${tab === 'global' ? 'sh-btn-primary' : ''}`} onClick={() => setTab('global')}>全局 MCP 配置</button>
+      <button className={`sh-btn sh-btn-sm ${tab === 'project' ? 'sh-btn-primary' : ''}`} onClick={() => setTab('project')}>单项目绑定配置</button>
+      <button className={`sh-btn sh-btn-sm ${tab === 'skill' ? 'sh-btn-primary' : ''}`} onClick={() => setTab('skill')}>全局 Skill (SKILL.md)</button>
+    </div>
+
+    {tab === 'global' && <>
+      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+        推荐在 AI 工具的全局 MCP 配置中接入此地址，再配合「全局 Skill」自动按当前 Git 仓库识别项目。请将占位符替换为服务端 <code>SHIPHUB_MCP_TOKEN</code>。
+      </p>
+      <div className="text-xs font-semibold">Streamable HTTP（推荐）</div>
+      <pre className="sh-code">{globalHttp}</pre>
+      <div className="text-xs font-semibold">SSE</div>
+      <pre className="sh-code">{buildConfig('/mcp/sse')}</pre>
+    </>}
+
+    {tab === 'project' && <>
+      <Field label="选择绑定的项目">
+        <select className="sh-select font-mono" value={project?.project_id ?? ''} onChange={(e) => setSelectedProject(e.target.value)}>
+          {projects.length === 0 && <option value="">暂无已索引文档项目</option>}
+          {projects.map((p) => <option key={p.project_id} value={p.project_id}>{p.project_id} ({p.repo || p.name})</option>)}
+        </select>
+      </Field>
+      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+        使用带 <code>?project=...</code> 的 URL 后，该连接调用 <code>search_docs</code> / <code>get_project_overview</code> / <code>read_doc</code> 时会自动默认锁定该项目（显式传 <code>project_id="global"</code> 仍可查全局规范）。
+      </p>
+      <div className="text-xs font-semibold">项目级 MCP 配置（放入项目 .mcp.json）</div>
+      <pre className="sh-code">{projectHttp}</pre>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold">可选：工作区声明文件（项目根目录 .shiphub.json）</span>
+        <button className="sh-btn sh-btn-sm" onClick={() => onCopy(shiphubJson, '已复制 .shiphub.json')}>复制</button>
+      </div>
+      <pre className="sh-code">{shiphubJson}</pre>
+    </>}
+
+    {tab === 'skill' && <>
+      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+        保存到开发机全局目录 <code>~/.agents/skills/shiphub-docs/SKILL.md</code>（Antigravity / Codex / Claude Code 通用），在任意项目对话中 AI 会自动读取 <code>.shiphub.json</code> 或 <code>git remote</code> 并调用 <code>resolve_project</code> 精准锁定项目。
+      </p>
+      <pre className="sh-code max-h-[380px] whitespace-pre-wrap">{SKILL_TEMPLATE}</pre>
+    </>}
   </Drawer>;
 }
 
-type McpTool = 'search_docs' | 'read_doc' | 'list_projects' | 'get_project_overview';
+type McpTool = 'list_projects' | 'resolve_project' | 'search_docs' | 'read_doc' | 'get_project_overview';
 
-export function McpSandboxDrawer({ projects, docs, mock, onClose }: {
-  projects: DocProject[]; docs: DocFileItem[]; mock: boolean; onClose: Close;
+export function McpSandboxDrawer({ projects, onClose }: {
+  projects: DocProject[]; onClose: Close;
 }) {
-  const [tool, setTool] = useState<McpTool>('list_projects');
+  const [tool, setTool] = useState<McpTool>('resolve_project');
   const [token, setToken] = useState('');
   const [projectId, setProjectId] = useState(projects[0]?.project_id ?? '');
+  const [repo, setRepo] = useState('');
+  const [hint, setHint] = useState('');
   const [path, setPath] = useState('');
   const [query, setQuery] = useState('');
   const [reply, setReply] = useState('');
@@ -604,6 +681,10 @@ export function McpSandboxDrawer({ projects, docs, mock, onClose }: {
     const project = projectId.trim();
     let args: Record<string, unknown> = {};
     switch (tool) {
+      case 'resolve_project':
+        if (!repo.trim() && !hint.trim()) throw new Error('请输入 Git 仓库地址/slug 或项目关键词。');
+        args = { ...(repo.trim() && { repo: repo.trim() }), ...(hint.trim() && { hint: hint.trim() }) };
+        break;
       case 'search_docs':
         if (!query.trim()) throw new Error('请输入检索关键词。');
         args = { query: query.trim(), ...(project && { project_id: project }) };
@@ -617,32 +698,27 @@ export function McpSandboxDrawer({ projects, docs, mock, onClose }: {
         args = { project_id: project };
         break;
     }
-    if (!mock) {
-      setReply(formatResponse(await apiClient.mcpCall(token.trim(), tool, args)));
-      return;
-    }
-    let result: unknown = projects;
-    if (tool === 'search_docs') result = docs.filter((doc) => (!project || doc.project_id === project) &&
-      `${doc.title} ${doc.lines.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())).map((doc) => ({ project_id: doc.project_id, path: doc.path, title: doc.title }));
-    if (tool === 'read_doc') result = docs.find((doc) => doc.project_id === project && doc.path === path.trim()) ?? { error: '没有匹配文档' };
-    if (tool === 'get_project_overview') result = projects.find((item) => item.project_id === project) ?? { error: '项目不存在' };
-    setReply(`Mock · JSON-RPC\n${JSON.stringify({ jsonrpc: '2.0', id: 1, result }, null, 2)}`);
+    setReply(formatResponse(await apiClient.mcpCall(token.trim(), tool, args)));
   }
 
   return <Drawer open title="MCP 联调沙盒" subtitle="POST /mcp · tools/call" onClose={onClose}>
     <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); setReply(''); void run(send); }}>
-      {!mock && <Field label="Bearer Token"><input className="sh-input font-mono" type="password" required autoComplete="off" value={token}
-        onChange={(e) => setToken(e.target.value)} /></Field>}
+      <Field label="Bearer Token"><input className="sh-input font-mono" type="password" required autoComplete="off" value={token}
+        onChange={(e) => setToken(e.target.value)} /></Field>
       <Field label="MCP 工具"><select className="sh-select font-mono" value={tool} onChange={(e) => { setTool(e.target.value as McpTool); setReply(''); }}>
-        {['list_projects', 'search_docs', 'read_doc', 'get_project_overview'].map((name) => <option key={name}>{name}</option>)}
+        {['resolve_project', 'list_projects', 'search_docs', 'read_doc', 'get_project_overview'].map((name) => <option key={name}>{name}</option>)}
       </select></Field>
-      {tool !== 'list_projects' && <Field label={tool === 'search_docs' ? 'project_id（可选）' : 'project_id'}>
+      {tool === 'resolve_project' && <>
+        <Field label="repo（Git URL 或 owner/repo，可选）"><input className="sh-input font-mono" placeholder="git@github.com:NoraMusic/NoraMusic-Desktop.git" value={repo} onChange={(e) => setRepo(e.target.value)} /></Field>
+        <Field label="hint（项目名 / 目录名关键词，可选）"><input className="sh-input" placeholder="noramusic" value={hint} onChange={(e) => setHint(e.target.value)} /></Field>
+      </>}
+      {tool !== 'list_projects' && tool !== 'resolve_project' && <Field label={tool === 'search_docs' ? 'project_id（可选）' : 'project_id'}>
         <input list="mcp-projects" className="sh-input font-mono" value={projectId} onChange={(e) => setProjectId(e.target.value)} />
         <datalist id="mcp-projects">{projects.map((item) => <option value={item.project_id} key={item.project_id} />)}</datalist>
       </Field>}
       {tool === 'read_doc' && <Field label="文档路径"><input className="sh-input font-mono" value={path} onChange={(e) => setPath(e.target.value)} /></Field>}
       {tool === 'search_docs' && <Field label="全文检索关键词"><input className="sh-input" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>}
-      <button className="sh-btn sh-btn-primary sh-btn-sm self-start" disabled={pending || !mock && !token.trim()}>{pending ? '请求中…' : '调用 MCP 工具'}</button>
+      <button className="sh-btn sh-btn-primary sh-btn-sm self-start" disabled={pending || !token.trim()}>{pending ? '请求中…' : '调用 MCP 工具'}</button>
     </form>
     <ResourceNotice error={error} />
     <pre aria-live="polite" className="sh-code min-h-[230px]">{reply || '调用后查看 JSON-RPC 响应。'}</pre>

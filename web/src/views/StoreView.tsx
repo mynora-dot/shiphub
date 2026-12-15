@@ -1,14 +1,12 @@
 import { useState } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 import { ItemIcon, Pagination, Pill } from '../components/ui';
-import { cmpSemver } from '../lib/utils';
 import type { AppItem, Page, StoreAssetItem, StoreCategory, StoreFilters, StoreScope } from '../types/shiphub';
 
-export function StoreView({ apps, assets, filters, mock, busy, onFilters, onPage, onSelectAsset, onOpenPublish, onRebuildIndex }: {
+export function StoreView({ apps, assets, filters, busy, onFilters, onPage, onSelectAsset, onOpenPublish, onRebuildIndex }: {
   apps: AppItem[];
   assets?: Page<StoreAssetItem>;
   filters: StoreFilters;
-  mock: boolean;
   busy: boolean;
   onFilters: (filters: StoreFilters) => void;
   onPage: (page: number) => void;
@@ -17,21 +15,14 @@ export function StoreView({ apps, assets, filters, mock, busy, onFilters, onPage
   onRebuildIndex: () => void;
 }) {
   const [draft, setDraft] = useState(filters);
-  const items = mock ? (assets?.items ?? []).filter((item) => {
-    if (filters.scope && item.scope !== filters.scope) return false;
-    if (filters.app_id && item.app_id !== filters.app_id) return false;
-    if (filters.category && item.category !== filters.category) return false;
-    if (filters.app_version && (item.min_app_version && cmpSemver(filters.app_version, item.min_app_version) < 0 ||
-        item.max_app_version && cmpSemver(filters.app_version, item.max_app_version) > 0)) return false;
-    return !filters.q || `${item.name} ${item.description} ${item.tags.join(' ')}`.toLowerCase().includes(filters.q.toLowerCase());
-  }) : assets?.items;
+  const items = assets?.items;
 
   return <div className="flex flex-col gap-3.5">
     <div className="sh-card flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <strong className="text-sm">资源索引</strong>
         <div className="flex items-center gap-2">
-          <button className="sh-btn sh-btn-sm" onClick={onOpenPublish}><Plus size={13} /> {mock ? '模拟 GitOps 发布' : 'GitOps 发布指南'}</button>
+          <button className="sh-btn sh-btn-sm" onClick={onOpenPublish}><Plus size={13} /> GitOps 发布指南</button>
           <button className="sh-btn sh-btn-sm" disabled={busy} onClick={onRebuildIndex}><RefreshCw size={13} /> 重建索引</button>
         </div>
       </div>
@@ -87,6 +78,6 @@ export function StoreView({ apps, assets, filters, mock, busy, onFilters, onPage
         </div>
       </button>)}
     </div>
-    {!mock && assets && <Pagination page={assets.page} total={assets.total} size={assets.page_size} onPage={onPage} />}
+    {assets && <Pagination page={assets.page} total={assets.total} size={assets.page_size} onPage={onPage} />}
   </div>;
 }

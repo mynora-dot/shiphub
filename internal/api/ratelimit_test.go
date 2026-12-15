@@ -12,10 +12,10 @@ func TestDownloadLimitEnforcesMinuteHourAndAllowsHead(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	perMin, perHour := 2, 3
-	r.GET("/dl", downloadLimit(func() (int, int) { return perMin, perHour }), func(c *gin.Context) {
+	r.GET("/dl", downloadLimit(func() (int, int) { return perMin, perHour }, nil, nil), func(c *gin.Context) {
 		c.Status(http.StatusFound)
 	})
-	r.HEAD("/dl", downloadLimit(func() (int, int) { return perMin, perHour }), func(c *gin.Context) {
+	r.HEAD("/dl", downloadLimit(func() (int, int) { return perMin, perHour }, nil, nil), func(c *gin.Context) {
 		c.Status(http.StatusOK)
 	})
 

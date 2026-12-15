@@ -121,7 +121,7 @@ export function JobStatus({ status }: { status: SyncJobItem['status'] }) {
   return <Pill tone={value?.tone}>{value?.label ?? status}</Pill>;
 }
 
-export function Drawer({
+export function Modal({
   open,
   title,
   subtitle,
@@ -148,7 +148,7 @@ export function Drawer({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -157,29 +157,29 @@ export function Drawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-[640px] max-w-[95vw] h-full flex flex-col border-l shadow-2xl"
-        style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border)' }}
+        className="w-full max-w-[700px] max-h-[88vh] rounded-2xl flex flex-col border shadow-2xl overflow-hidden"
+        style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
       >
         <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-3"
+          className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border)' }}
         >
-          <div>
-            <div id={titleId} className="font-bold text-[15px]">{title}</div>
+          <div className="min-w-0">
+            <div id={titleId} className="font-bold text-[15px] truncate">{title}</div>
             {subtitle && (
-              <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
                 {subtitle}
               </div>
             )}
           </div>
-          <button className="sh-btn sh-btn-sm" onClick={onClose} aria-label="关闭">
+          <button className="sh-btn sh-btn-sm shrink-0" onClick={onClose} aria-label="关闭">
             <X size={14} />
           </button>
         </div>
         <div className="p-5 overflow-y-auto flex-1 flex flex-col gap-3.5">{children}</div>
         {footer && (
           <div
-            className="px-5 py-3 border-t flex justify-end gap-2"
+            className="px-5 py-3 border-t flex justify-end gap-2 shrink-0"
             style={{ borderColor: 'var(--border)' }}
           >
             {footer}
@@ -189,6 +189,8 @@ export function Drawer({
     </div>
   );
 }
+
+export const Drawer = Modal;
 
 export function ConfirmDialog({
   open,

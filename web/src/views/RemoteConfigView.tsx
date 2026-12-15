@@ -5,10 +5,8 @@ import { ConfirmDialog, Pill, ResourceNotice } from '../components/ui';
 import { formatTime } from '../lib/utils';
 import type { AppItem, RemoteConfigItem } from '../types/shiphub';
 
-export function RemoteConfigView({ apps, configs, mock, onSaveConfig, onNotify }: {
+export function RemoteConfigView({ apps, onSaveConfig, onNotify }: {
   apps: AppItem[];
-  configs: Record<string, RemoteConfigItem>;
-  mock: boolean;
   onSaveConfig: (appId: string, data: Record<string, unknown>) => Promise<RemoteConfigItem>;
   onNotify: (message: string, error?: boolean) => void;
 }) {
@@ -22,21 +20,19 @@ export function RemoteConfigView({ apps, configs, mock, onSaveConfig, onNotify }
         {apps.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.id})</option>)}
       </select>
     </div>
-    {app && <ConfigEditor key={app.id} app={app} mock={mock} mockConfig={configs[app.id]} onSaveConfig={onSaveConfig} onNotify={onNotify} />}
+    {app && <ConfigEditor key={app.id} app={app} onSaveConfig={onSaveConfig} onNotify={onNotify} />}
   </div>;
 }
 
-function ConfigEditor({ app, mock, mockConfig, onSaveConfig, onNotify }: {
+function ConfigEditor({ app, onSaveConfig, onNotify }: {
   app: AppItem;
-  mock: boolean;
-  mockConfig?: RemoteConfigItem;
   onSaveConfig: (appId: string, data: Record<string, unknown>) => Promise<RemoteConfigItem>;
   onNotify: (message: string, error?: boolean) => void;
 }) {
   const read = useCallback((signal: AbortSignal) => apiClient.config(app.id, signal), [app.id]);
-  const resource = useResource(mock ? null : app.id, read);
+  const resource = useResource(app.id, read);
   const [saved, setSaved] = useState<RemoteConfigItem>();
-  const current = saved ?? (mock ? mockConfig : resource.data);
+  const current = saved ?? resource.data;
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -45,7 +41,7 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig, onNotify }: {
   const [probeResult, setProbeResult] = useState('');
   const [probing, setProbing] = useState(false);
   const text = draft ?? JSON.stringify(current?.data ?? {}, null, 2);
-  const enabled = mock || app.enabled && !!app.modules?.remote_config;
+  const enabled = app.enabled && !!app.modules?.remote_config;
 
   function parse(): Record<string, unknown> {
     const data: unknown = JSON.parse(text);
@@ -88,9 +84,7 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig, onNotify }: {
   async function probe() {
     setProbing(true);
     try {
-      if (!mock) setProbeResult(formatResponse(await apiClient.publicConfig(app.id, ifNoneMatch.trim())));
-      else if (ifNoneMatch.trim() && ifNoneMatch.trim() === current?.etag) setProbeResult(`Mock · HTTP 304 Not Modified\nETag: ${current.etag}`);
-      else setProbeResult(`Mock · HTTP 200 OK\nETag: ${current?.etag ?? '—'}\n\n${JSON.stringify(current?.data ?? {}, null, 2)}`);
+      setProbeResult(formatResponse(await apiClient.publicConfig(app.id, ifNoneMatch.trim())));
     } catch (error) {
       setProbeResult(errorText(error));
     } finally {
@@ -106,13 +100,13 @@ function ConfigEditor({ app, mock, mockConfig, onSaveConfig, onNotify }: {
         <span>更新于 {formatTime(current.updated_at)}</span>
       </div>}
       <textarea aria-label="远程配置 JSON" className="sh-textarea font-mono text-xs" rows={15} value={text}
-        disabled={saving || (!mock && !current)} onChange={(e) => { setDraft(e.target.value); setError(''); }} />
+        disabled={saving || !current} onChange={(e) => { setDraft(e.target.value); setError(''); }} />
       <ResourceNotice error={error} />
       <div className="flex justify-end gap-2">
-        <button className="sh-btn sh-btn-sm" disabled={saving || (!mock && !current)} onClick={() => {
+        <button className="sh-btn sh-btn-sm" disabled={saving || !current} onClick={() => {
           try { setDraft(JSON.stringify(parse(), null, 2)); setError(''); onNotify('JSON 格式化完成'); } catch (error) { setError(errorText(error)); }
         }}>格式化 JSON</button>
-        <button className="sh-btn sh-btn-primary sh-btn-sm" disabled={saving || (!mock && !current)} onClick={requestSave}>
+        <button className="sh-btn sh-btn-primary sh-btn-sm" disabled={saving || !current} onClick={requestSave}>
           {saving ? '正在保存…' : '保存并发布新 ETag'}
         </button>
       </div>

@@ -1,10 +1,11 @@
 import { formatBytes, formatTime } from '../lib/utils';
 import type {
-  AdminProfile, ApiEnvelope, AppConfiguration, AppItem, BackupSnapshot, ConfigYAML, CrashReportInput, CrashReportItem,
-  DashboardData, DocFileItem, DocFileRef, DocProject, GitHubTokenInput, GitHubTokenItem, GitHubTokenListData, GitHubTokenTestResult,
-  JobType, LocalCacheFile, LoginCredentials, LoginResult, MinimumVersions, Page,
-  ProtocolResponse, ReleaseItem, RemoteConfigItem, StoragePolicy, StorageProviderConfig,
-  StorageProviderItem, StoreAssetItem, StoreFilters, StoreManifest, SyncJobItem, TOTPSetup, WebhookReceipt, WhitelistEntry,
+  AdminProfile, AlertChannel, AlertEvent, AlertKind, ApiEnvelope, AppConfiguration, AppItem, BackupSnapshot, BlacklistEntry,
+  ConfigYAML, CrashGroupItem, CrashReportInput, CrashReportItem, DashboardData, DocFileItem, DocFileRef, DocProject,
+  GitHubTokenInput, GitHubTokenItem, GitHubTokenListData, GitHubTokenTestResult, JobType, LocalCacheFile,
+  LoginCredentials, LoginResult, MinimumVersions, Page, ProbeRecord, ProtocolResponse, ReleaseItem, RemoteConfigItem,
+  SSLStatus, StoragePolicy, StorageProviderConfig, StorageProviderItem, StoreAssetItem, StoreFilters, StoreManifest,
+  SyncJobItem, SystemMonitor, TOTPSetup, VersionCheckResult, WebhookReceipt, WhitelistEntry,
 } from '../types/shiphub';
 
 const admin = '/admin/api';
@@ -180,8 +181,8 @@ export const apiClient = {
     const dto = await read<ReleaseDTO[]>(`${app(id)}/releases`, signal);
     return dto.map((release) => ({ ...release, assets: release.assets.map((asset) => ({ ...asset, size_label: formatBytes(asset.size_bytes) })) }));
   },
-  updateRelease: (id: string, releaseId: number, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status'>>) =>
-    write<Pick<ReleaseItem, 'force_update' | 'status'>>(`${app(id)}/releases/${releaseId}`, 'PUT', patch),
+  updateRelease: (id: string, releaseId: number, patch: Partial<Pick<ReleaseItem, 'force_update' | 'status' | 'rollout_percent'>>) =>
+    write<Pick<ReleaseItem, 'force_update' | 'status' | 'rollout_percent'>>(`${app(id)}/releases/${releaseId}`, 'PUT', patch),
   minVersion: (id: string, versions: MinimumVersions) => write(`${app(id)}/min-version`, 'PUT', { min_supported_version: versions }),
   updateCheck: (path: string) => protocol(path),
 
@@ -241,6 +242,10 @@ export const apiClient = {
   removeWhitelist: (id: string, device_id: string) => write(query(`${app(id)}/whitelist`, { device_id }), 'DELETE'),
   crashes: (appID: string, page: number, signal?: AbortSignal) =>
     read<Page<CrashReportItem>>(query('/crashes', { app_id: appID, page, page_size: 20 }), signal),
+  crashGroups: (appID: string, status = '', signal?: AbortSignal) =>
+    read<CrashGroupItem[]>(query('/crashes/groups', { app_id: appID, status }), signal),
+  updateCrashGroupStatus: (fingerprint: string, app_id: string, status: CrashGroupItem['status']) =>
+    write<{ fingerprint: string; status: string }>(`/crashes/groups/${segment(fingerprint)}`, 'PUT', { app_id, status }),
   reportCrash: (id: string, data: CrashReportInput) => envelope<{ id: number }>(`${publicApp(id)}/crashes`, json('POST', data)),
 
   projects: (signal?: AbortSignal) => read<DocProject[]>('/docs/projects', signal),
@@ -254,6 +259,21 @@ export const apiClient = {
   }),
 
   configYAML: (signal?: AbortSignal) => read<ConfigYAML>('/system/config-yaml', signal),
+  systemMonitor: (days: 7 | 30 = 30, signal?: AbortSignal) => read<SystemMonitor>(query('/system/monitor', { days }), signal),
+  sslCheck: () => write<SSLStatus[]>('/system/monitor/ssl-check', 'POST'),
+  probeAll: () => write<ProbeRecord[]>('/system/monitor/probe-all', 'POST'),
+  versionCheck: (force = false, signal?: AbortSignal) =>
+    read<VersionCheckResult>(force ? '/system/version-check?force=1' : '/system/version-check', signal),
+  alertChannels: (signal?: AbortSignal) => read<AlertChannel[]>('/system/alerts', signal),
+  createAlertChannel: (input: { name: string; kind: AlertKind; webhook_url: string; events: AlertEvent[]; enabled: boolean }) =>
+    write<AlertChannel>('/system/alerts', 'POST', input),
+  updateAlertChannel: (id: number, input: { name: string; kind: AlertKind; webhook_url: string; events: AlertEvent[]; enabled: boolean }) =>
+    write<{ id: number }>(`/system/alerts/${id}`, 'PUT', input),
+  deleteAlertChannel: (id: number) => write<{ deleted: number }>(`/system/alerts/${id}`, 'DELETE'),
+  testAlertChannel: (id: number) => write<{ ok: boolean; error: string }>(`/system/alerts/${id}/test`, 'POST'),
+  ipBlacklist: (signal?: AbortSignal) => read<BlacklistEntry[]>('/system/ip-blacklist', signal),
+  blockIP: (input: { ip: string; reason: string; ttl_hours?: number }) => write<BlacklistEntry>('/system/ip-blacklist', 'POST', input),
+  unblockIP: (ip: string) => write<{ unblocked: string }>(query('/system/ip-blacklist', { ip }), 'DELETE'),
   async jobs(page = 1, signal?: AbortSignal): Promise<Page<SyncJobItem> & { webhooks: WebhookReceipt[] }> {
     const dto = await read<Page<JobDTO> & { webhooks: WebhookReceipt[] }>(query('/sync/jobs', { page, page_size: 20 }), signal);
     return { ...dto, items: dto.items.map(toJob) };

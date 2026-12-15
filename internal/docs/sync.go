@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,9 +15,11 @@ import (
 	"shiphub/internal/config"
 )
 
+var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
 func Matches(file string, allowed []string) bool {
 	ext := strings.ToLower(path.Ext(file))
-	if !config.Path(file) || (ext != ".md" && ext != ".mdx") {
+	if !config.Path(file) || (ext != ".md" && ext != ".mdx" && ext != ".html" && ext != ".htm") {
 		return false
 	}
 	for _, p := range allowed {
@@ -35,6 +38,16 @@ type Metadata struct {
 
 func parseMetadata(name, content string) Metadata {
 	meta := Metadata{}
+	ext := strings.ToLower(path.Ext(name))
+	if ext == ".html" || ext == ".htm" {
+		if m := htmlTitleRe.FindStringSubmatch(content); len(m) == 2 {
+			meta.Title = strings.TrimSpace(m[1])
+		}
+		if meta.Title == "" {
+			meta.Title = path.Base(name)
+		}
+		return meta
+	}
 	text := strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r\n", "\n")
 	if strings.HasPrefix(text, "---\n") {
 		if at := strings.Index(text[4:], "\n---"); at >= 0 {

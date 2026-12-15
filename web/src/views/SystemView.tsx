@@ -4,7 +4,7 @@ import { JobStatus, Pagination, Pill } from '../components/ui';
 import { formatTime } from '../lib/utils';
 import type { AdminProfile, BackupSnapshot, ConfigYAML, JobType, Page, SyncJobItem, WebhookReceipt } from '../types/shiphub';
 
-export function SystemView({ config, profile, onProfileChange, backups, jobs, webhooks, busy, mock, onCopyYaml, onValidateYaml, onSync, onRunBackup, onPage }: {
+export function SystemView({ config, profile, onProfileChange, backups, jobs, webhooks, busy, onCopyYaml, onValidateYaml, onSync, onRunBackup, onPage }: {
   config?: ConfigYAML;
   profile?: AdminProfile;
   onProfileChange: (profile: AdminProfile) => void;
@@ -12,7 +12,6 @@ export function SystemView({ config, profile, onProfileChange, backups, jobs, we
   jobs?: Page<SyncJobItem>;
   webhooks: WebhookReceipt[];
   busy: boolean;
-  mock: boolean;
   onCopyYaml: (yaml: string) => void;
   onValidateYaml: () => void;
   onSync: (kind: JobType) => void;
@@ -21,7 +20,7 @@ export function SystemView({ config, profile, onProfileChange, backups, jobs, we
 }) {
   return (
     <div className="flex flex-col gap-3.5">
-      {!mock && profile && <AccountSecurity profile={profile} onChange={onProfileChange} />}
+      {profile && <AccountSecurity profile={profile} onChange={onProfileChange} />}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         <div className="sh-card flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -72,16 +71,16 @@ export function SystemView({ config, profile, onProfileChange, backups, jobs, we
             <span className="font-mono">#{j.id} · {j.time}</span><Pill mono>{j.target_id}</Pill><Pill>{j.job_type}</Pill>
             <Pill tone="accent">{j.trigger_source}</Pill><span className="flex-1 break-all">{j.error_message || j.summary || '—'}</span><JobStatus status={j.status} />
           </div>)}
-          {!mock && <Pagination page={jobs.page} size={jobs.page_size} total={jobs.total} onPage={onPage} />}
+          <Pagination page={jobs.page} size={jobs.page_size} total={jobs.total} onPage={onPage} />
         </>}
-        {!mock && <div className="pt-2">
+        <div className="pt-2">
           <div className="font-semibold text-xs mb-2">Webhook 投递记录（当前页）</div>
           {webhooks.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>暂无投递记录</p>}
           {webhooks.map((receipt) => <div key={receipt.delivery} className="flex gap-2 flex-wrap text-xs py-1.5">
             <span>{formatTime(receipt.created_at)}</span><Pill mono>{receipt.event}{receipt.action ? `.${receipt.action}` : ''}</Pill>
             <span>{receipt.repository} · {receipt.jobs} 个同步任务</span><span className="font-mono opacity-75">{receipt.delivery}</span>
           </div>)}
-        </div>}
+        </div>
       </div>
     </div>
   );

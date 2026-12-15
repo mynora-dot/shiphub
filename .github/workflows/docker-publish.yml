@@ -62,5 +62,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SHIPHUB_VERSION=${{ github.ref_name }}
+            SHIPHUB_COMMIT=${{ github.sha }}
+            SHIPHUB_BUILD_TIME=${{ github.event.head_commit.timestamp }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

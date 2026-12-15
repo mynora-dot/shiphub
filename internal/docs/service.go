@@ -94,6 +94,80 @@ func (s *Service) Overview(ctx context.Context, project string) (Project, error)
 	return p, err
 }
 
+func normalizeRepoSlug(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	v = strings.TrimSuffix(v, ".git")
+	v = strings.TrimSuffix(v, "/")
+	// Handle SSH form: git@github.com:owner/repo
+	if idx := strings.Index(v, ":"); idx >= 0 && !strings.Contains(v[:idx], "/") && strings.Contains(v[:idx], "@") {
+		v = v[idx+1:]
+	}
+	// Handle URL form: https://github.com/owner/repo or ssh://git@github.com/owner/repo
+	if idx := strings.Index(v, "://"); idx >= 0 {
+		rest := v[idx+3:]
+		if slash := strings.Index(rest, "/"); slash >= 0 {
+			v = rest[slash+1:]
+		}
+	}
+	v = strings.TrimPrefix(v, "/")
+	parts := strings.Split(v, "/")
+	if len(parts) >= 2 {
+		return parts[len(parts)-2] + "/" + parts[len(parts)-1]
+	}
+	return v
+}
+
+func repoShortName(repo string) string {
+	if _, name, ok := strings.Cut(repo, "/"); ok {
+		return name
+	}
+	return repo
+}
+
+// Resolve matches a ShipHub docs project by Git remote/repo slug or a free-form hint
+// (workspace folder name, project_id, or display name).
+func (s *Service) Resolve(ctx context.Context, repo, hint string) (Project, error) {
+	sources := s.sources()
+	if slug := normalizeRepoSlug(repo); slug != "" {
+		for i := range sources {
+			if strings.EqualFold(sources[i].Repo, slug) {
+				err := s.populate(ctx, &sources[i], true)
+				return sources[i], err
+			}
+		}
+	}
+	q := strings.TrimSpace(hint)
+	if q == "" && repo != "" {
+		q = repoShortName(normalizeRepoSlug(repo))
+	}
+	if q == "" {
+		return Project{}, sql.ErrNoRows
+	}
+	ql := strings.ToLower(q)
+	// 1. Exact match on project_id, name, or repo short name.
+	for i := range sources {
+		p := &sources[i]
+		if strings.EqualFold(p.ID, q) || strings.EqualFold(p.Name, q) || strings.EqualFold(repoShortName(p.Repo), q) {
+			err := s.populate(ctx, p, true)
+			return *p, err
+		}
+	}
+	// 2. Substring match on project_id, name, or repo.
+	for i := range sources {
+		p := &sources[i]
+		if strings.Contains(strings.ToLower(p.ID), ql) ||
+			strings.Contains(strings.ToLower(p.Name), ql) ||
+			strings.Contains(strings.ToLower(p.Repo), ql) {
+			err := s.populate(ctx, p, true)
+			return *p, err
+		}
+	}
+	return Project{}, sql.ErrNoRows
+}
+
 func (s *Service) populate(ctx context.Context, p *Project, files bool) error {
 	if err := s.DB.Read.QueryRowContext(ctx, `SELECT count(*) FROM docs_files WHERE project_id=? AND repo=? COLLATE NOCASE`,
 		p.ID, p.Repo).Scan(&p.DocCount); err != nil {

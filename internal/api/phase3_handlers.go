@@ -195,3 +195,42 @@ func (s *Server) crashes(c *gin.Context) {
 	}
 	Success(c, http.StatusOK, gin.H{"items": items, "total": count, "page": page, "page_size": size})
 }
+
+func (s *Server) crashGroups(c *gin.Context) {
+	app := c.Query("app_id")
+	if app != "" && !config.ID(app) {
+		invalid(c, "invalid app_id format")
+		return
+	}
+	status := c.Query("status")
+	if status != "" && status != "open" && status != "resolved" && status != "ignored" {
+		invalid(c, "invalid status filter")
+		return
+	}
+	groups, err := s.Crashes.ListGroups(c.Request.Context(), app, status)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	Success(c, http.StatusOK, groups)
+}
+
+func (s *Server) updateCrashGroupStatus(c *gin.Context) {
+	fp := c.Param("fingerprint")
+	var in struct {
+		AppID  string `json:"app_id"`
+		Status string `json:"status"`
+	}
+	if !decode(c, &in, 4<<10, false) {
+		return
+	}
+	if err := s.Crashes.SetGroupStatus(c.Request.Context(), fp, in.AppID, in.Status); err != nil {
+		if errors.Is(err, crash.ErrInvalid) {
+			invalid(c, err.Error())
+			return
+		}
+		fail(c, err)
+		return
+	}
+	Success(c, http.StatusOK, gin.H{"fingerprint": fp, "status": in.Status})
+}

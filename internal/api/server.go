@@ -18,6 +18,7 @@ import (
 	"shiphub/internal/docs"
 	"shiphub/internal/github"
 	"shiphub/internal/mcp"
+	"shiphub/internal/monitor"
 	"shiphub/internal/remoteconfig"
 	"shiphub/internal/scheduler"
 	"shiphub/internal/storage"
@@ -42,6 +43,7 @@ type Server struct {
 	MCP          *mcp.Server
 	Jobs         *scheduler.Scheduler
 	Metrics      *db.Metrics
+	Monitor      *monitor.Service
 	auth         *sessions
 }
 
@@ -60,12 +62,22 @@ func (s *Server) Router() (*gin.Engine, error) {
 	public.GET("/apps/:app_id/assets/:category/:asset_id", limit(60), s.asset)
 	public.GET("/media/*filepath", s.media)
 	public.HEAD("/media/*filepath", s.media)
-	dlLimit := downloadLimit(func() (int, int) {
-		p := s.Config.Get().StoragePolicy
-		return p.DownloadRateLimitPerMin, p.DownloadBurstPerHour
-	})
+	dlLimit := downloadLimit(
+		func() (int, int) {
+			p := s.Config.Get().StoragePolicy
+			return p.DownloadRateLimitPerMin, p.DownloadBurstPerHour
+		},
+		func(ip string) bool { return s.Monitor != nil && s.Monitor.IsBlocked(ip) },
+		func(ip string) {
+			if s.Monitor != nil {
+				s.Monitor.RecordRateLimit(ip)
+			}
+		},
+	)
 	public.GET("/dl/:token", dlLimit, s.download)
 	public.HEAD("/dl/:token", dlLimit, s.download)
+	public.GET("/apps/:app_id/download-info", limit(60), s.publicDownloadInfo)
+	router.GET("/download/:app_id", limit(60), s.publicDownloadPage)
 	public.POST("/webhooks/github", s.githubWebhook)
 	public.GET("/apps/:app_id/config", limit(60), s.publicConfig)
 	public.POST("/apps/:app_id/crashes", limit(5), s.addCrash)
@@ -98,6 +110,8 @@ func (s *Server) Router() (*gin.Engine, error) {
 	admin.POST("/apps/:app_id/whitelist", s.whitelistAdd)
 	admin.DELETE("/apps/:app_id/whitelist", s.whitelistRemove)
 	admin.GET("/crashes", s.crashes)
+	admin.GET("/crashes/groups", s.crashGroups)
+	admin.PUT("/crashes/groups/:fingerprint", s.updateCrashGroupStatus)
 	admin.GET("/store/assets", s.adminAssets)
 	admin.GET("/storage", s.storageList)
 	admin.POST("/storage/policy", s.storagePolicy)
@@ -116,6 +130,18 @@ func (s *Server) Router() (*gin.Engine, error) {
 	admin.POST("/sync/:target_id", s.triggerSync)
 	admin.GET("/sync/jobs", s.syncJobs)
 	admin.GET("/system/config-yaml", s.configYAML)
+	admin.GET("/system/monitor", s.systemMonitor)
+	admin.POST("/system/monitor/ssl-check", s.systemSSLCheck)
+	admin.POST("/system/monitor/probe-all", s.systemProbeAll)
+	admin.GET("/system/version-check", s.systemVersionCheck)
+	admin.GET("/system/alerts", s.alertChannels)
+	admin.POST("/system/alerts", s.createAlertChannel)
+	admin.PUT("/system/alerts/:id", s.updateAlertChannel)
+	admin.DELETE("/system/alerts/:id", s.deleteAlertChannel)
+	admin.POST("/system/alerts/:id/test", s.testAlertChannel)
+	admin.GET("/system/ip-blacklist", s.ipBlacklist)
+	admin.POST("/system/ip-blacklist", s.blockIP)
+	admin.DELETE("/system/ip-blacklist", s.unblockIP)
 	admin.POST("/system/backup", s.createBackup)
 	return router, nil
 }
