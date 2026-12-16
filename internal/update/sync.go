@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path"
 	"slices"
@@ -112,6 +113,13 @@ func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, 
 			if transferErr != nil {
 				report = errors.Join(report, fmt.Errorf("release %d: %w", r.ID, transferErr))
 			}
+			if err := ctx.Err(); err != nil {
+				// Never reconcile the database with an incomplete asset list.
+				if !errors.Is(report, err) {
+					report = errors.Join(report, err)
+				}
+				return "", report
+			}
 		}
 		if app.KeepLatestOnly && len(assets) == 0 {
 			continue
@@ -119,7 +127,9 @@ func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, 
 		if err := s.saveRelease(ctx, app, r.Release, r.version.String(), r.channel, assets); err != nil {
 			return "", errors.Join(report, err)
 		}
-		retained[r.channel] = r.ID
+		if slices.ContainsFunc(assets, func(a releaseAsset) bool { return a.Digests.SHA256 != "" }) {
+			retained[r.channel] = r.ID
+		}
 		imported++
 	}
 	if full {
@@ -163,6 +173,7 @@ func (s *Service) knownReleases(ctx context.Context, app config.App) (map[int64]
 
 func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *storage.Local, app config.App, r github.Release) ([]releaseAsset, error) {
 	sums, separate, signatures := make(map[string]string), make(map[string]string), make(map[string]string)
+	missingSignature := make(map[string]bool)
 	var report error
 	for _, upstream := range r.Assets {
 		n := strings.ToLower(upstream.Name)
@@ -171,7 +182,13 @@ func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *
 		}
 		raw, err := s.GitHub.ReadAsset(ctx, app.Repo, upstream.ID, 1<<20)
 		if err != nil {
+			if strings.HasSuffix(n, ".sig") {
+				missingSignature[upstream.Name[:len(upstream.Name)-4]] = true
+			}
 			report = errors.Join(report, fmt.Errorf("release sidecar %d: %w", upstream.ID, err))
+			if ctx.Err() != nil {
+				return nil, report
+			}
 			continue
 		}
 		switch {
@@ -211,78 +228,66 @@ func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *
 		if err == nil {
 			asset.ProviderRevision = storage.Fingerprint(cfg.StorageProviders[asset.Provider])
 			asset.Key = path.Join("releases", app.ID, r.Tag, asset.Revision[:24], upstream.Name)
-			err = s.prepareAsset(ctx, cfg, local, app, r, &asset)
+			err = s.prepareAsset(ctx, cfg, local, app, r, &asset, missingSignature[upstream.Name])
 		}
 		if err != nil {
+			// Upstream metadata alone is not proof of a usable copy. Only a
+			// verified local fallback can survive a failed upload.
+			if asset.Digests.SHA512 == "" {
+				asset.Digests = storage.Digests{}
+			}
 			asset.Status, asset.Error = "failed", err.Error()
 			report = errors.Join(report, fmt.Errorf("asset %d: %w", upstream.ID, err))
+			if ctx.Err() != nil {
+				return nil, report
+			}
 		}
 		assets = append(assets, asset)
 	}
 	return assets, report
 }
 
-func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *storage.Local, app config.App, r github.Release, a *releaseAsset) error {
-	var status, provider, providerRevision string
+func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *storage.Local, app config.App, r github.Release, a *releaseAsset, signatureReadFailed bool) error {
+	var status, provider, providerRevision, priorSignature, priorKey string
 	var prior storage.Digests
-	err := s.DB.Read.QueryRowContext(ctx, `SELECT ra.sha256,ra.sha512,ra.sync_status,ra.storage_provider,ra.provider_revision
+	err := s.DB.Read.QueryRowContext(ctx, `SELECT ra.sha256,ra.sha512,ra.sync_status,ra.storage_provider,ra.provider_revision,ra.signature,ra.object_key
 		FROM release_assets ra JOIN releases r ON r.id=ra.release_id
 		WHERE r.app_id=? AND r.github_release_id=? AND ra.github_asset_id=? AND ra.source_revision=? AND r.retention_pruned=0`,
-		app.ID, r.ID, a.ID, a.Revision).Scan(&prior.SHA256, &prior.SHA512, &status, &provider, &providerRevision)
+		app.ID, r.ID, a.ID, a.Revision).Scan(&prior.SHA256, &prior.SHA512, &status, &provider, &providerRevision, &priorSignature, &priorKey)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if prior.SHA256 != "" {
-		a.Digests = prior
+	if signatureReadFailed && prior.SHA256 != "" {
+		a.Signature = priorSignature
 	}
-	if status == "synced" && provider == a.Provider && providerRevision == a.ProviderRevision {
+	if status == "synced" && prior.SHA256 != "" && priorKey == a.Key && provider == a.Provider && providerRevision == a.ProviderRevision {
+		a.Digests = prior
 		a.Status = status
 		return nil
 	}
-	remote := a.Provider != "local"
-	if !remote && a.Digests.SHA256 != "" && (!app.UpdaterAdapters.Electron || a.Digests.SHA512 != "") {
-		return nil
+	// Even a release with a GitHub digest can point at a missing asset.
+	// Verify new local installers before offering them to update clients.
+	if prior.SHA256 != "" {
+		a.Digests.SHA256 = prior.SHA256
 	}
-	if a.Digests.SHA256 == "" || a.Digests.SHA512 == "" {
-		upstream, err := s.GitHub.OpenAsset(ctx, app.Repo, a.ID)
+	hashes, err := local.Stage(ctx, a.Key, a.Size, a.Digests.SHA256, func(ctx context.Context) (io.ReadCloser, error) {
+		return s.GitHub.OpenAsset(ctx, app.Repo, a.ID)
+	})
+	if err != nil {
+		return err
+	}
+	a.Digests = hashes
+	if a.Provider != "local" {
+		destination, err := s.Storage.Get(cfg, a.Provider)
 		if err != nil {
 			return err
 		}
-		defer upstream.Close()
-		hashes, err := storage.Receive(ctx, local, a.Key, upstream, a.Size, a.Digests.SHA256, nil)
+		f, _, err := local.Open(a.Key)
 		if err != nil {
-			// A supplied checksum that disagrees with source bytes must not be advertised.
 			a.Digests = storage.Digests{}
 			return err
 		}
-		a.Digests = hashes
-	}
-	if remote {
-		provider, err := s.Storage.Get(cfg, a.Provider)
-		if err != nil {
-			return err
-		}
-		f, info, err := local.Open(a.Key)
-		if err != nil || info.Size() != a.Size {
-			if f != nil {
-				f.Close()
-			}
-			upstream, err := s.GitHub.OpenAsset(ctx, app.Repo, a.ID)
-			if err != nil {
-				return err
-			}
-			defer upstream.Close()
-			hashes, err := storage.Receive(ctx, local, a.Key, upstream, a.Size, a.Digests.SHA256, nil)
-			if err != nil {
-				return err
-			}
-			a.Digests = hashes
-			f, _, err = local.Open(a.Key)
-			if err != nil {
-				return err
-			}
-		}
-		err = provider.PutObject(ctx, a.Key, f, a.Size, a.ContentType)
+		err = destination.PutObject(ctx, a.Key, f, a.Size, a.ContentType)
 		f.Close()
 		if err != nil {
 			return err

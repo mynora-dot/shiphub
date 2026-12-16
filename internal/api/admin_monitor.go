@@ -39,8 +39,39 @@ var versionCheckCache struct {
 	result    versionCheckResult
 }
 
+var cacheSizeCache struct {
+	mu        sync.Mutex
+	checkedAt time.Time
+	bytes     int64
+}
+
+func (s *Server) cachedLocalBytes(cfg *config.Config) int64 {
+	cacheSizeCache.mu.Lock()
+	if !cacheSizeCache.checkedAt.IsZero() && time.Since(cacheSizeCache.checkedAt) < 15*time.Second {
+		b := cacheSizeCache.bytes
+		cacheSizeCache.mu.Unlock()
+		return b
+	}
+	cacheSizeCache.mu.Unlock()
+
+	var cacheBytes int64
+	if local, err := s.Storage.Local(cfg); err == nil {
+		if _, total, err := local.Entries(); err == nil {
+			cacheBytes = total
+		}
+	}
+	cacheSizeCache.mu.Lock()
+	cacheSizeCache.bytes = cacheBytes
+	cacheSizeCache.checkedAt = time.Now()
+	cacheSizeCache.mu.Unlock()
+	return cacheBytes
+}
+
 func (s *Server) systemMonitor(c *gin.Context) {
 	ctx := c.Request.Context()
+	if s.Metrics != nil {
+		_ = s.Metrics.Flush(ctx)
+	}
 	cfg := s.Config.Get()
 
 	// Database health & latency
@@ -61,13 +92,8 @@ func (s *Server) systemMonitor(c *gin.Context) {
 		walSize = info.Size()
 	}
 
-	// Cache usage
-	var cacheBytes int64
-	if local, err := s.Storage.Local(cfg); err == nil {
-		if _, total, err := local.Entries(); err == nil {
-			cacheBytes = total
-		}
-	}
+	// Cache usage (cached 15s to avoid repeated directory walks during polling)
+	cacheBytes := s.cachedLocalBytes(cfg)
 
 	// Sync job stats (last 24h)
 	var queued, running, success24h, failed24h int
@@ -105,12 +131,15 @@ func (s *Server) systemMonitor(c *gin.Context) {
 	runtime.ReadMemStats(&mem)
 	now := time.Now().UTC()
 
-	// 30-day daily metrics trend
+	// 7/30-day daily metrics trend (counts & traffic bytes)
 	type dayPoint struct {
-		Day          string `json:"day"`
-		Downloads    int64  `json:"downloads"`
-		OSSDownloads int64  `json:"oss_downloads"`
-		Updates      int64  `json:"updates"`
+		Day                string `json:"day"`
+		Downloads          int64  `json:"downloads"`
+		OSSDownloads       int64  `json:"oss_downloads"`
+		Updates            int64  `json:"updates"`
+		DownloadBytes      int64  `json:"download_bytes"`
+		OSSDownloadBytes   int64  `json:"oss_download_bytes"`
+		LocalDownloadBytes int64  `json:"local_download_bytes"`
 	}
 	days := 30
 	if q := c.Query("days"); q == "7" {
@@ -140,6 +169,10 @@ func (s *Server) systemMonitor(c *gin.Context) {
 						pt.OSSDownloads = cnt
 					case "updates":
 						pt.Updates = cnt
+					case "download_bytes":
+						pt.DownloadBytes = cnt
+					case "oss_download_bytes":
+						pt.OSSDownloadBytes = cnt
 					}
 				}
 			}
@@ -147,23 +180,50 @@ func (s *Server) systemMonitor(c *gin.Context) {
 		mRows.Close()
 	}
 
+	var periodBytes, periodOSSBytes int64
+	for i := range trends {
+		if trends[i].DownloadBytes >= trends[i].OSSDownloadBytes {
+			trends[i].LocalDownloadBytes = trends[i].DownloadBytes - trends[i].OSSDownloadBytes
+		}
+		periodBytes += trends[i].DownloadBytes
+		periodOSSBytes += trends[i].OSSDownloadBytes
+	}
+	periodLocalBytes := max(int64(0), periodBytes-periodOSSBytes)
+
+	var todayBytes, todayOSSBytes int64
+	if last := trends[len(trends)-1]; last.Day == now.Format(time.DateOnly) {
+		todayBytes = last.DownloadBytes
+		todayOSSBytes = last.OSSDownloadBytes
+	}
+	todayLocalBytes := max(int64(0), todayBytes-todayOSSBytes)
+
+	var totalBytes, totalOSSBytes int64
+	_ = s.DB.Read.QueryRowContext(ctx, `SELECT
+		coalesce(sum(CASE WHEN metric='download_bytes' THEN count ELSE 0 END), 0),
+		coalesce(sum(CASE WHEN metric='oss_download_bytes' THEN count ELSE 0 END), 0)
+		FROM daily_metrics`).Scan(&totalBytes, &totalOSSBytes)
+	totalLocalBytes := max(int64(0), totalBytes-totalOSSBytes)
+
 	// Top downloaded release assets
 	type topAsset struct {
-		AppID     string `json:"app_id"`
-		FileName  string `json:"file_name"`
-		Platform  string `json:"platform"`
-		Arch      string `json:"arch"`
-		Storage   string `json:"storage_provider"`
-		Downloads int64  `json:"download_count"`
+		AppID        string `json:"app_id"`
+		FileName     string `json:"file_name"`
+		Platform     string `json:"platform"`
+		Arch         string `json:"arch"`
+		Storage      string `json:"storage_provider"`
+		SizeBytes    int64  `json:"size_bytes"`
+		Downloads    int64  `json:"download_count"`
+		TrafficBytes int64  `json:"traffic_bytes"`
 	}
 	topAssets := []topAsset{}
-	if tRows, err := s.DB.Read.QueryContext(ctx, `SELECT a.app_id, a.file_name, a.platform, a.arch, a.storage_provider, a.download_count
+	if tRows, err := s.DB.Read.QueryContext(ctx, `SELECT a.app_id, a.file_name, a.platform, a.arch, a.storage_provider, a.size_bytes, a.download_count
 		FROM release_assets a JOIN releases r ON r.id=a.release_id
 		WHERE r.retention_pruned=0 AND a.download_count > 0
 		ORDER BY a.download_count DESC LIMIT 10`); err == nil {
 		for tRows.Next() {
 			var item topAsset
-			if tRows.Scan(&item.AppID, &item.FileName, &item.Platform, &item.Arch, &item.Storage, &item.Downloads) == nil {
+			if tRows.Scan(&item.AppID, &item.FileName, &item.Platform, &item.Arch, &item.Storage, &item.SizeBytes, &item.Downloads) == nil {
+				item.TrafficBytes = item.SizeBytes * item.Downloads
 				topAssets = append(topAssets, item)
 			}
 		}
@@ -172,12 +232,17 @@ func (s *Server) systemMonitor(c *gin.Context) {
 
 	var sslStatuses []monitor.SSLStatus
 	var recentProbes []monitor.ProbeRecord
+	var probeSummary []monitor.ProbeSummary
+	var topIPs []monitor.IPTrafficStat
 	var rateTotal int
 	var rateTop []monitor.RateLimitIPStat
 	var blacklist []monitor.BlacklistEntry
 	if s.Monitor != nil {
-		sslStatuses = s.Monitor.CheckAllSSL(ctx, s.Env.PublicURL, cfg, false)
-		recentProbes, _ = s.Monitor.RecentProbes(ctx, 30)
+		_ = s.Monitor.FlushIPTraffic(ctx)
+		sslStatuses = s.Monitor.CachedSSL(s.Env.PublicURL, cfg)
+		recentProbes, _ = s.Monitor.RecentProbes(ctx, 50)
+		probeSummary, _ = s.Monitor.ProviderProbeSummaries(ctx)
+		topIPs, _ = s.Monitor.TopIPTraffic(ctx, days, 20)
 		rateTotal, rateTop = s.Monitor.RateLimitSummary()
 		blacklist, _ = s.Monitor.ListBlacklist(ctx)
 	}
@@ -186,6 +251,12 @@ func (s *Server) systemMonitor(c *gin.Context) {
 	}
 	if recentProbes == nil {
 		recentProbes = []monitor.ProbeRecord{}
+	}
+	if probeSummary == nil {
+		probeSummary = []monitor.ProbeSummary{}
+	}
+	if topIPs == nil {
+		topIPs = []monitor.IPTrafficStat{}
 	}
 	if rateTop == nil {
 		rateTop = []monitor.RateLimitIPStat{}
@@ -230,11 +301,24 @@ func (s *Server) systemMonitor(c *gin.Context) {
 			"failed_24h":  failed24h,
 			"last_job_at": lastJobAt,
 		},
+		"traffic": gin.H{
+			"today_bytes":        todayBytes,
+			"today_oss_bytes":    todayOSSBytes,
+			"today_local_bytes":  todayLocalBytes,
+			"period_bytes":       periodBytes,
+			"period_oss_bytes":   periodOSSBytes,
+			"period_local_bytes": periodLocalBytes,
+			"total_bytes":        totalBytes,
+			"total_oss_bytes":    totalOSSBytes,
+			"total_local_bytes":  totalLocalBytes,
+		},
 		"storage_providers": providers,
 		"trends":            trends,
 		"top_assets":        topAssets,
+		"top_ips":           topIPs,
 		"ssl":               sslStatuses,
 		"probes":            recentProbes,
+		"probe_summary":     probeSummary,
 		"security": gin.H{
 			"rate_limited_24h": rateTotal,
 			"rate_limited_ips": rateTop,
@@ -257,14 +341,15 @@ func (s *Server) systemSSLCheck(c *gin.Context) {
 
 func (s *Server) systemProbeAll(c *gin.Context) {
 	cfg := s.Config.Get()
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
 	defer cancel()
 	results := s.ProbeRemoteProviders(ctx, cfg)
 	Success(c, http.StatusOK, results)
 }
 
+const providerProbeTimeout = 30 * time.Second
+
 func (s *Server) ProbeRemoteProviders(ctx context.Context, cfg *config.Config) []monitor.ProbeRecord {
-	out := []monitor.ProbeRecord{}
 	ids := make([]string, 0, len(cfg.StorageProviders))
 	for id, p := range cfg.StorageProviders {
 		if p.Enabled && p.Type != "local" {
@@ -272,29 +357,38 @@ func (s *Server) ProbeRemoteProviders(ctx context.Context, cfg *config.Config) [
 		}
 	}
 	sort.Strings(ids)
-	for _, id := range ids {
-		p, err := s.Storage.Get(cfg, id)
-		if err != nil {
-			if s.Monitor != nil {
-				s.Monitor.RecordProbe(ctx, id, false, 0, err.Error())
+	out := make([]monitor.ProbeRecord, len(ids))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i, id := range ids {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return out[:i]
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			var latency time.Duration
+			p, err := s.Storage.Get(cfg, id)
+			if err == nil {
+				pctx, cancel := context.WithTimeout(ctx, providerProbeTimeout)
+				latency, err = p.HealthCheck(pctx)
+				cancel()
 			}
-			out = append(out, monitor.ProbeRecord{ProviderID: id, OK: false, ErrorMessage: err.Error(), CheckedAt: time.Now().UTC()})
-			continue
-		}
-		pctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		latency, perr := p.HealthCheck(pctx)
-		cancel()
-		errMsg := ""
-		if perr != nil {
-			errMsg = perr.Error()
-		}
-		if s.Monitor != nil {
-			s.Monitor.RecordProbe(ctx, id, perr == nil, latency.Milliseconds(), errMsg)
-		}
-		out = append(out, monitor.ProbeRecord{
-			ProviderID: id, OK: perr == nil, LatencyMs: latency.Milliseconds(), ErrorMessage: errMsg, CheckedAt: time.Now().UTC(),
-		})
+			record := monitor.ProbeRecord{ProviderID: id, OK: err == nil, LatencyMs: latency.Milliseconds(), CheckedAt: time.Now().UTC()}
+			if err != nil {
+				record.ErrorMessage = err.Error()
+			}
+			if s.Monitor != nil && ctx.Err() == nil {
+				s.Monitor.RecordProbe(ctx, id, record.OK, record.LatencyMs, record.ErrorMessage)
+			}
+			out[i] = record
+		}()
 	}
+	wg.Wait()
 	return out
 }
 
@@ -450,17 +544,19 @@ func (s *Server) systemVersionCheck(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
 
-	res := fetchLatestShipHubVersion(ctx, version.Repo, version.Version, s.Env.GitHubToken)
+	res := fetchLatestShipHubVersion(ctx, "https://api.github.com", version.Repo, version.Version, s.Env.GitHubToken)
 
-	versionCheckCache.mu.Lock()
-	versionCheckCache.checkedAt = time.Now()
-	versionCheckCache.result = res
-	versionCheckCache.mu.Unlock()
+	if res.Error == "" {
+		versionCheckCache.mu.Lock()
+		versionCheckCache.checkedAt = time.Now()
+		versionCheckCache.result = res
+		versionCheckCache.mu.Unlock()
+	}
 
 	Success(c, http.StatusOK, res)
 }
 
-func fetchLatestShipHubVersion(ctx context.Context, repo, current, token string) versionCheckResult {
+func fetchLatestShipHubVersion(ctx context.Context, base, repo, current, token string) versionCheckResult {
 	now := time.Now().UTC().Format(time.RFC3339)
 	res := versionCheckResult{
 		CurrentVersion: current,
@@ -471,8 +567,9 @@ func fetchLatestShipHubVersion(ctx context.Context, repo, current, token string)
 		return res
 	}
 	client := &http.Client{Timeout: 8 * time.Second}
-	doGet := func(endpoint string) ([]byte, int, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	token = strings.TrimSpace(token)
+	get := func(endpoint string) ([]byte, int, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/repos/"+repo+endpoint, nil)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -489,9 +586,19 @@ func fetchLatestShipHubVersion(ctx context.Context, repo, current, token string)
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 		return body, resp.StatusCode, err
 	}
+	// A token for managed repositories may be stale or scoped to another repo.
+	// Retry public ShipHub metadata anonymously, including any subsequent tag lookup.
+	doGet := func(endpoint string) ([]byte, int, error) {
+		body, status, err := get(endpoint)
+		if token != "" && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+			token = ""
+			return get(endpoint)
+		}
+		return body, status, err
+	}
 
 	// 1. Try GitHub latest release first.
-	body, status, err := doGet(fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo))
+	body, status, err := doGet("/releases/latest")
 	if err == nil && status == http.StatusOK {
 		var rel struct {
 			TagName     string `json:"tag_name"`
@@ -514,7 +621,7 @@ func fetchLatestShipHubVersion(ctx context.Context, repo, current, token string)
 	}
 
 	// 2. Fallback to GitHub tags (when releases are not created and only tags trigger Docker publish).
-	body, status, err = doGet(fmt.Sprintf("https://api.github.com/repos/%s/tags?per_page=20", repo))
+	body, status, err = doGet("/tags?per_page=20")
 	if err != nil {
 		res.Error = "无法连接到 GitHub 检查更新"
 		return res

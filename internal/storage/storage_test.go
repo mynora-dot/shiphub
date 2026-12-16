@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +21,120 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"shiphub/internal/config"
 )
+
+func multipartProbeRequest(w http.ResponseWriter, r *http.Request) bool {
+	q := r.URL.Query()
+	switch {
+	case r.Method == "POST" && q.Has("uploads"):
+		fmt.Fprint(w, `<InitiateMultipartUploadResult><UploadId>test-probe</UploadId></InitiateMultipartUploadResult>`)
+	case r.Method == "PUT" && q.Get("uploadId") == "test-probe" && q.Get("partNumber") == "1":
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("ETag", `"probe-part"`)
+	case r.Method == "POST" && q.Get("uploadId") == "test-probe":
+		fmt.Fprint(w, `<CompleteMultipartUploadResult><ETag>probe</ETag></CompleteMultipartUploadResult>`)
+	default:
+		return false
+	}
+	return true
+}
+
+func TestRemoteProbeRetriesTransientReadsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		wantReads int32
+		wantError string
+	}{
+		{"dropped connection", 0, 2, ""},
+		{"unavailable", 503, 2, "HTTP 503"},
+		{"signature rejected", 403, 1, "HTTP 403"},
+		{"unexpected contents", 200, 1, "invalid body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var puts, reads, deletes atomic.Int32
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if multipartProbeRequest(w, r) {
+					return
+				}
+				switch r.Method {
+				case http.MethodPut:
+					puts.Add(1)
+					_, _ = io.Copy(io.Discard, r.Body)
+				case http.MethodGet:
+					attempt := reads.Add(1)
+					if tc.status == 0 {
+						if attempt == 1 {
+							panic(http.ErrAbortHandler)
+						}
+						fmt.Fprint(w, "shiphub probe\n")
+						return
+					}
+					http.Error(w, "private payload", tc.status)
+				case http.MethodDelete:
+					deletes.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer origin.Close()
+			driver, err := newAliOSS("oss", config.Provider{
+				Type: "aliyun-oss", Endpoint: origin.URL, Bucket: "shiphub-assets", Region: "cn-hangzhou",
+			}, func(string) (string, string, string, bool, error) {
+				return "test-key", "test-secret", "", true, nil
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = driver.HealthCheck(context.Background())
+			if (err == nil) != (tc.wantError == "") || err != nil && !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("unexpected probe error: %v", err)
+			}
+			if puts.Load() != 1 || reads.Load() != tc.wantReads || deletes.Load() != 1 {
+				t.Fatalf("PUT/GET/DELETE = %d/%d/%d", puts.Load(), reads.Load(), deletes.Load())
+			}
+		})
+	}
+}
+
+func TestProbeCancellationRedactsSignature(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := probeGET(ctx, "https://cdn.example.com/probe?auth_key=secret", "")
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("expected cancellation without signed URL: %v", err)
+	}
+}
+
+func TestDeliveryChecksRangeAndRecoversAfterProbe(t *testing.T) {
+	var supportsRanges atomic.Bool
+	var reads atomic.Int32
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if supportsRanges.Load() {
+			http.ServeContent(w, r, "app.exe", time.Time{}, strings.NewReader("test"))
+			return
+		}
+		fmt.Fprint(w, "test")
+	}))
+	defer edge.Close()
+	var health deliveryHealth
+	req := httptest.NewRequest("GET", "/download", nil)
+	if !health.CanRedirect(req, "file", edge.URL, 4) {
+		t.Fatal("full download was rejected")
+	}
+	req.Header.Set("Range", "bytes=1-2")
+	if health.CanRedirect(req, "file", edge.URL, 4) || reads.Load() != 1 {
+		t.Fatal("full-body response accepted as a range")
+	}
+	supportsRanges.Store(true)
+	health.recordRead(false)
+	if health.CanRedirect(req, "file", edge.URL, 4) || reads.Load() != 1 {
+		t.Fatal("failed delivery domain still in use")
+	}
+	health.recordRead(true)
+	if !health.CanRedirect(req, "file", edge.URL, 4) || reads.Load() != 2 {
+		t.Fatal("working range delivery did not resume")
+	}
+}
 
 func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 	t.Setenv("TEST_OSS_ACCESS_KEY_ID", "test-key")
@@ -33,6 +149,9 @@ func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 		if !strings.HasPrefix(r.URL.Path, "/shiphub-assets/prefix/probe/") {
 			t.Errorf("unexpected OSS path: %s", r.URL.Path)
 			http.NotFound(w, r)
+			return
+		}
+		if multipartProbeRequest(w, r) {
 			return
 		}
 		switch r.Method {
@@ -79,7 +198,7 @@ func TestAliOSSProbeAndCustomDomain(t *testing.T) {
 	mu.Lock()
 	probeMethods, residue := strings.Join(methods, ","), object
 	mu.Unlock()
-	if probeMethods != "PUT,GET,DELETE" || residue != "" {
+	if probeMethods != "PUT,GET,POST,PUT,POST,DELETE" || residue != "" {
 		t.Fatalf("probe methods %s, object after cleanup %q", probeMethods, residue)
 	}
 
@@ -262,6 +381,9 @@ func TestCDNAuthSigningAndRangeProbe(t *testing.T) {
 	defer cdnServer.Close()
 
 	cosOrigin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if multipartProbeRequest(w, r) {
+			return
+		}
 		// Virtual-hosted or path-style: strip leading /shiphub-cn if present.
 		keyPath := strings.TrimPrefix(r.URL.Path, "/shiphub-cn")
 		mu.Lock()

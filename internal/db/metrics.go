@@ -23,8 +23,15 @@ func NewMetrics(db *DB) *Metrics {
 }
 
 func (m *Metrics) Count(kind string, id int64) {
+	m.Add(kind, id, 1)
+}
+
+func (m *Metrics) Add(kind string, id int64, delta int64) {
+	if delta <= 0 {
+		return
+	}
 	m.mu.Lock()
-	m.counts[metric{time.Now().UTC().Format(time.DateOnly), kind, id}]++
+	m.counts[metric{time.Now().UTC().Format(time.DateOnly), kind, id}] += delta
 	m.mu.Unlock()
 }
 
@@ -68,7 +75,7 @@ func (m *Metrics) write(ctx context.Context, counts map[metric]int64) error {
 			}
 			daily[metric{day: entry.day, kind: "downloads"}] += count
 		}
-		if entry.kind == "updates" || entry.kind == "oss_downloads" {
+		if entry.kind == "updates" || entry.kind == "oss_downloads" || entry.kind == "download_bytes" || entry.kind == "oss_download_bytes" {
 			daily[metric{day: entry.day, kind: entry.kind}] += count
 		}
 	}

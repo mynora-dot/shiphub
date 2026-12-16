@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 )
 
 type AliOSS struct {
+	deliveryHealth
 	name, bucket, prefix string
 	client, signer       *oss.Client
 	cdn                  *cdnSigner
@@ -36,7 +38,8 @@ func newAliOSS(name string, cfg config.Provider, resolve CredentialResolver, res
 		u, _ := url.Parse(endpoint)
 		options := oss.LoadDefaultConfig().WithRegion(cfg.Region).WithEndpoint(endpoint).
 			WithCredentialsProvider(credentials.NewStaticCredentialsProvider(id, secret, session)).
-			WithUseCName(cname).WithRetryMaxAttempts(3)
+			WithUseCName(cname).WithRetryMaxAttempts(3).
+			WithConnectTimeout(10 * time.Second).WithReadWriteTimeout(time.Minute)
 		if !cname && u != nil && (net.ParseIP(u.Hostname()) != nil || u.Hostname() == "localhost") {
 			options.WithUsePathStyle(true)
 		}
@@ -79,11 +82,49 @@ func (a *AliOSS) PutObject(ctx context.Context, key string, body io.Reader, size
 		req.ContentDisposition = &disp
 		req.CacheControl = &cc
 	}
+	// Staged artifacts are seekable. The SDK reads independent file sections
+	// and can retry a single part without buffering or resending the whole file.
+	if file, ok := body.(interface {
+		io.ReaderAt
+		io.Seeker
+	}); ok && size >= 16*config.MiB {
+		offset, err := file.Seek(0, io.SeekCurrent)
+		if err != nil || oss.GetReaderLen(body) != size {
+			return fmt.Errorf("storage %s: invalid upload source or size", a.name)
+		}
+		req.Body, req.ContentLength = nil, nil
+		return a.uploadParts(ctx, req, io.NewSectionReader(file, offset, size))
+	}
 	_, err = a.client.PutObject(ctx, req)
 	if err != nil {
-		return fmt.Errorf("storage %s: PutObject failed", a.name)
+		return fmt.Errorf("storage %s: PutObject failed: %w", a.name, transferError(ctx, err))
 	}
 	return nil
+}
+
+func (a *AliOSS) uploadParts(ctx context.Context, req *oss.PutObjectRequest, body io.Reader) error {
+	uploader := oss.NewUploader(a.client, func(opts *oss.UploaderOptions) {
+		opts.PartSize = 8 * config.MiB
+		opts.ParallelNum = 2
+		opts.LeavePartsOnError = true // Abort below, even if the job deadline expired.
+	})
+	_, err := uploader.UploadFrom(ctx, req, body)
+	if err == nil {
+		return nil
+	}
+	failure := fmt.Errorf("storage %s: multipart upload failed: %w", a.name, transferError(ctx, err))
+	var upload *oss.UploadError
+	if errors.As(err, &upload) && upload.UploadId != "" {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, abortErr := a.client.AbortMultipartUpload(cleanup, &oss.AbortMultipartUploadRequest{
+			Bucket: req.Bucket, Key: req.Key, UploadId: &upload.UploadId,
+		})
+		if abortErr != nil {
+			return errors.Join(failure, fmt.Errorf("abort multipart upload failed: %w", transferError(cleanup, abortErr)))
+		}
+	}
+	return failure
 }
 
 func (a *AliOSS) StatObject(ctx context.Context, key string) (*ObjectMeta, error) {
@@ -103,6 +144,18 @@ func (a *AliOSS) StatObject(ctx context.Context, key string) (*ObjectMeta, error
 		meta.ETag = *info.ETag
 	}
 	return &meta, nil
+}
+
+func (a *AliOSS) OpenObject(ctx context.Context, key string) (io.ReadCloser, error) {
+	k, err := a.key(key)
+	if err != nil {
+		return nil, err
+	}
+	obj, err := a.client.GetObject(ctx, &oss.GetObjectRequest{Bucket: &a.bucket, Key: k})
+	if err != nil {
+		return nil, transferError(ctx, err)
+	}
+	return obj.Body, nil
 }
 
 func (a *AliOSS) PresignGetURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
@@ -134,11 +187,54 @@ func (a *AliOSS) DeleteObject(ctx context.Context, key string) error {
 		return err
 	}
 	if _, err := a.client.DeleteObject(ctx, &oss.DeleteObjectRequest{Bucket: &a.bucket, Key: k}); err != nil {
-		return fmt.Errorf("storage %s: DeleteObject failed", a.name)
+		return fmt.Errorf("storage %s: DeleteObject failed: %w", a.name, transferError(ctx, err))
 	}
 	return nil
 }
 
 func (a *AliOSS) HealthCheck(ctx context.Context) (time.Duration, error) { return remoteProbe(ctx, a) }
+
+// A single final part can be small. Exercise the real multipart permissions
+// without uploading a large test file on every probe.
+func (a *AliOSS) probeMultipart(ctx context.Context, key string, payload []byte) (failure error) {
+	k, err := a.key(key)
+	if err != nil {
+		return err
+	}
+	init, err := a.client.InitiateMultipartUpload(ctx, &oss.InitiateMultipartUploadRequest{Bucket: &a.bucket, Key: k})
+	if err != nil {
+		return fmt.Errorf("initiate multipart upload: %w", transferError(ctx, err))
+	}
+	if init.UploadId == nil || *init.UploadId == "" {
+		return errors.New("missing multipart upload ID")
+	}
+	defer func() {
+		if failure == nil {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, e := a.client.AbortMultipartUpload(cleanup, &oss.AbortMultipartUploadRequest{Bucket: &a.bucket, Key: k, UploadId: init.UploadId})
+		if e != nil {
+			failure = errors.Join(failure, fmt.Errorf("abort multipart upload: %w", transferError(cleanup, e)))
+		}
+	}()
+	n := int64(len(payload))
+	part, err := a.client.UploadPart(ctx, &oss.UploadPartRequest{Bucket: &a.bucket, Key: k, UploadId: init.UploadId, PartNumber: 1, ContentLength: &n, Body: bytes.NewReader(payload)})
+	if err != nil {
+		return fmt.Errorf("upload part: %w", transferError(ctx, err))
+	}
+	if part.ETag == nil || *part.ETag == "" {
+		return errors.New("missing multipart ETag")
+	}
+	_, err = a.client.CompleteMultipartUpload(ctx, &oss.CompleteMultipartUploadRequest{
+		Bucket: &a.bucket, Key: k, UploadId: init.UploadId,
+		CompleteMultipartUpload: &oss.CompleteMultipartUpload{Parts: []oss.UploadPart{{PartNumber: 1, ETag: part.ETag}}},
+	})
+	if err != nil {
+		return fmt.Errorf("complete multipart upload: %w", transferError(ctx, err))
+	}
+	return nil
+}
 
 func (a *AliOSS) cdnProbeSigner() (*cdnSigner, string) { return a.cdn, a.prefix }

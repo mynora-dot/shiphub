@@ -31,11 +31,12 @@ type Receipt struct {
 }
 
 type Scheduler struct {
-	DB     *db.DB
-	Run    func(context.Context, Task) (string, error)
-	Report *slog.Logger
-	wake   chan struct{}
-	wg     sync.WaitGroup
+	DB         *db.DB
+	Run        func(context.Context, Task) (string, error)
+	Report     *slog.Logger
+	JobTimeout time.Duration
+	wake       chan struct{}
+	wg         sync.WaitGroup
 }
 
 func New(database *db.DB, report *slog.Logger) *Scheduler {
@@ -43,6 +44,9 @@ func New(database *db.DB, report *slog.Logger) *Scheduler {
 }
 
 func (s *Scheduler) Start(ctx context.Context, workers int) error {
+	if s.JobTimeout <= 0 {
+		s.JobTimeout = 2 * time.Hour
+	}
 	if _, err := s.DB.Write.ExecContext(ctx, `UPDATE sync_jobs SET status='queued',started_at=NULL
 		WHERE status='running'`); err != nil {
 		return err
@@ -124,8 +128,11 @@ func (s *Scheduler) work(ctx context.Context) {
 				return
 			}
 			s.wakeWorker()
-			jobCtx, cancel := context.WithTimeout(ctx, 40*time.Minute)
+			jobCtx, cancel := context.WithTimeout(ctx, s.JobTimeout)
 			summary, err := s.run(jobCtx, task)
+			if jobCtx.Err() == context.DeadlineExceeded && err != nil {
+				err = fmt.Errorf("sync timeout after %s: %w", s.JobTimeout, err)
+			}
 			cancel()
 			s.finish(ctx, id, summary, err)
 			continue

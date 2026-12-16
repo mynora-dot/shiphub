@@ -36,14 +36,18 @@ var validEvents = []string{"sync_failed", "ssl_expiring", "cdn_probe_failed", "r
 type Service struct {
 	DB *db.DB
 
-	mu        sync.Mutex
-	cooldowns map[string]time.Time
-	sslCache  []SSLStatus
-	sslAt     time.Time
+	mu          sync.Mutex
+	cooldowns   map[string]time.Time
+	sslCache    []SSLStatus
+	sslAt       time.Time
+	sslChecking bool
 
 	secMu      sync.RWMutex
 	blockedIPs map[string]*time.Time
 	rateHits   map[string]*rateHit
+
+	trafficMu  sync.Mutex
+	trafficBuf map[ipTrafficKey]*ipTrafficDelta
 }
 
 func New(database *db.DB) *Service {
@@ -52,6 +56,7 @@ func New(database *db.DB) *Service {
 		cooldowns:  make(map[string]time.Time),
 		blockedIPs: make(map[string]*time.Time),
 		rateHits:   make(map[string]*rateHit),
+		trafficBuf: make(map[ipTrafficKey]*ipTrafficDelta),
 	}
 }
 
@@ -238,9 +243,65 @@ func sendAlert(ctx context.Context, ch AlertChannel, event, title, body string) 
 		return err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	if err := checkWebhookBody(ch.Kind, respBody); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkWebhookBody detects application-level errors returned with HTTP 200
+// by Feishu, DingTalk, WeCom, and Bark webhooks.
+func checkWebhookBody(kind string, body []byte) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return nil
+	}
+	intField := func(key string) (int, bool) {
+		v, ok := payload[key]
+		if !ok {
+			return 0, false
+		}
+		if f, ok := v.(float64); ok {
+			return int(f), true
+		}
+		return 0, false
+	}
+	strField := func(keys ...string) string {
+		for _, k := range keys {
+			if s, ok := payload[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+		return ""
+	}
+	switch kind {
+	case "feishu":
+		if code, ok := intField("code"); ok && code != 0 {
+			return fmt.Errorf("飞书返回错误(%d): %s", code, strField("msg", "message"))
+		}
+		if code, ok := intField("StatusCode"); ok && code != 0 {
+			return fmt.Errorf("飞书返回错误(%d): %s", code, strField("StatusMessage", "msg"))
+		}
+	case "dingtalk":
+		if code, ok := intField("errcode"); ok && code != 0 {
+			return fmt.Errorf("钉钉返回错误(%d): %s", code, strField("errmsg", "msg"))
+		}
+	case "wecom":
+		if code, ok := intField("errcode"); ok && code != 0 {
+			return fmt.Errorf("企业微信返回错误(%d): %s", code, strField("errmsg", "msg"))
+		}
+	case "bark":
+		if code, ok := intField("code"); ok && code != 200 {
+			return fmt.Errorf("Bark 返回错误(%d): %s", code, strField("message", "msg"))
+		}
 	}
 	return nil
 }

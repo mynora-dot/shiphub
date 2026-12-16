@@ -130,11 +130,12 @@ sequenceDiagram
     else 分支 B: 命中 HK 本地缓存
         API->>Cache: http.ServeContent (支持 Range 断点续传)
         API-->>Client: 200 OK / 206 Partial Content
-    else 分支 C: 未命中缓存 (流式回源并写盘)
+    else 分支 C: 未命中缓存 (校验后交付)
         API->>Cache: singleflight 合并同文件并发回源
         API->>GH: 携带 PAT 流式拉取 Private Asset
         GH-->>API: Stream
-        API-->>Client: 边转发边写入临时文件 → 完成后原子重命名落盘
+        API->>Cache: 核对大小和 SHA256 后原子重命名
+        API-->>Client: 200 / 206，分段请求等待校验时可返回 503 和 Retry-After
     end
     Client->>Client: 校验本地文件 SHA256 == 响应 sha256
 ```
@@ -690,13 +691,13 @@ func (r *StorageRouter) Resolve(explicitStorage string, appDefaultStorage string
 2. 查询对应产物记录（`release_assets` 或 `store_assets`），异步递增 `download_count`（内存缓冲每 10 秒批量刷库，避免下载热点写放大）。
 3. 路由执行：
    - **情况 1：`storage_provider != "local"` 且 `sync_status == "synced"`**：
-     调用 `provider.PresignGetURL(ctx, asset.ObjectKey, asset.FileName, providerTTL)`，返回 `302 Found`，`Cache-Control: no-store`。
+     签名下载可用且文件读取检查通过后返回 `302 Found`，`Cache-Control: no-store`。签名读取探活失败时暂停跳转。
    - **情况 2：本地缓存文件已存在**：
-     直接调用 `http.ServeContent` 输出文件，自动支持 `Range`、`If-Range`、`ETag` 与断点续传。
-   - **情况 3：本地未命中或 OSS 尚在转存中（实时流式代理）**：
+     核验大小和摘要后调用 `http.ServeContent`，支持 `Range`、`If-Range`、`ETag` 与断点续传。文件标识、大小、修改时间和预期摘要未变时复用校验结果。
+   - **情况 3：本地未命中或 OSS 尚在转存中**
      - 使用 `singleflight` 按 `asset_key` 协调后台回源缓存写入任务；
-     - 面向当前请求：向 GitHub API 发起带 `Authorization: Bearer <GITHUB_TOKEN>` 与 `Accept: application/octet-stream` 的请求，使用 64KB 缓冲流式 `io.Copy` 边向客户端输出边落盘至 `.part` 临时文件；
-     - 下载完整且校验大小一致后，计算 SHA256 并原子重命名为正式缓存文件；若配置了 OSS，后台补发转存任务。
+     - 有远端副本时先尝试直接读取存储源站，失败后从 GitHub 回源。数据写入独立的 `.part` 临时文件。
+     - 校验大小和 SHA256 后原子重命名，再返回文件内容。分段请求等待超过 350 毫秒时返回 `503` 和 `Retry-After: 2`，后台任务继续执行。
 
 ---
 
@@ -881,7 +882,7 @@ ORDER BY manifest_updated_at DESC;
 - **请求**：`GET /api/v1/dl/{signed_token}`（支持 `Range: bytes=0-` 请求头）
 - **响应**：
   - 命中 OSS：`302 Found`，`Location: <Presigned OSS URL>`
-  - 命中本地缓存/流式回源：`200 OK` 或 `206 Partial Content`，附带 `Content-Disposition`、`Content-Length`、`Accept-Ranges: bytes`
+  - 本地缓存或回源校验通过后返回 `200 OK` 或 `206 Partial Content`，附带 `Content-Disposition`、`Content-Length`、`Accept-Ranges: bytes`
 
 #### 4. 获取资源商店列表
 - **请求**：`GET /api/v1/apps/{app_id}/assets`

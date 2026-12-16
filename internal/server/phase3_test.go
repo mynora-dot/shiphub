@@ -28,6 +28,10 @@ func TestRemoteConfigurationBetaCrashAndRestore(t *testing.T) {
 	artifact := "test artifact"
 	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(artifact)))
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/repos/testowner/phone/releases/assets/") {
+			fmt.Fprint(w, artifact)
+			return
+		}
 		if r.URL.Path != "/repos/testowner/phone/releases" {
 			http.NotFound(w, r)
 			return

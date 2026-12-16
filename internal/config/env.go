@@ -20,6 +20,7 @@ type Env struct {
 	HMACSecret                                     []byte
 	EphemeralHMAC                                  bool
 	SyncInterval                                   time.Duration
+	SyncTimeout                                    time.Duration
 	LocalCacheMaxMB                                int64
 	Dev                                            bool
 	TrustedProxies                                 []string
@@ -47,6 +48,10 @@ func LoadEnv() (Env, error) {
 	if err != nil || interval <= 0 {
 		return Env{}, errors.New("SHIPHUB_SYNC_INTERVAL must be a positive duration")
 	}
+	syncTimeout, err := time.ParseDuration(get("SHIPHUB_SYNC_TIMEOUT", "2h"))
+	if err != nil || syncTimeout <= 0 {
+		return Env{}, errors.New("SHIPHUB_SYNC_TIMEOUT must be a positive duration")
+	}
 	cacheMax, err := strconv.ParseInt(get("SHIPHUB_LOCAL_CACHE_MAX_MB", "5120"), 10, 64)
 	if err != nil || !validMB(cacheMax) || cacheMax == 0 {
 		return Env{}, errors.New("SHIPHUB_LOCAL_CACHE_MAX_MB must be positive")
@@ -57,7 +62,7 @@ func LoadEnv() (Env, error) {
 		AdminKey: os.Getenv("SHIPHUB_ADMIN_KEY"), MCPToken: os.Getenv("SHIPHUB_MCP_TOKEN"),
 		AdminUser: get("SHIPHUB_ADMIN_USER", "admin"), AdminPassword: os.Getenv("SHIPHUB_ADMIN_PASSWORD"),
 		WebhookSecret: os.Getenv("SHIPHUB_WEBHOOK_SECRET"), HMACSecret: []byte(os.Getenv("SHIPHUB_HMAC_SECRET")),
-		GitHubToken: os.Getenv("GITHUB_TOKEN"), SyncInterval: interval, LocalCacheMaxMB: cacheMax, Dev: dev,
+		GitHubToken: os.Getenv("GITHUB_TOKEN"), SyncInterval: interval, SyncTimeout: syncTimeout, LocalCacheMaxMB: cacheMax, Dev: dev,
 		BackupPassphrase: os.Getenv("BACKUP_PASSPHRASE"), BackupProvider: os.Getenv("SHIPHUB_BACKUP_PROVIDER"),
 	}
 	if e.PublicURL != "" && !validURL(e.PublicURL) {

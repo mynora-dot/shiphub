@@ -49,6 +49,8 @@ func (s *Server) buildPublicDownload(ctx context.Context, app config.App) (publi
 	err := s.DB.Read.QueryRowContext(ctx, `SELECT id, version, tag_name, published_at, changelog
 		FROM releases
 		WHERE app_id=? AND channel='stable' AND status='active' AND retention_pruned=0
+		AND EXISTS(SELECT 1 FROM release_assets a WHERE a.release_id=releases.id
+			AND length(a.sha256)=64 AND (a.sync_status<>'failed' OR a.sha512<>''))
 		ORDER BY published_at DESC, id DESC LIMIT 1`, app.ID).
 		Scan(&releaseID, &out.Version, &out.TagName, &published, &out.Changelog)
 	if err != nil {
@@ -57,7 +59,7 @@ func (s *Server) buildPublicDownload(ctx context.Context, app config.App) (publi
 	out.PublishedAt = published.UTC().Format(time.RFC3339)
 
 	rows, err := s.DB.Read.QueryContext(ctx, `SELECT id, file_name, platform, arch, size_bytes, sha256, source_revision
-		FROM release_assets WHERE release_id=? AND length(sha256)=64 ORDER BY platform, arch, id`, releaseID)
+		FROM release_assets WHERE release_id=? AND length(sha256)=64 AND (sync_status<>'failed' OR sha512<>'') ORDER BY platform, arch, id`, releaseID)
 	if err != nil {
 		return out, err
 	}
@@ -172,6 +174,7 @@ var downloadPageTmpl = template.Must(template.New("download").Parse(`<!doctype h
     <div class="card">
       <div style="font-weight:600;font-size:14px;margin-bottom:8px">全部平台安装包</div>
       <div id="asset-list"></div>
+      <div id="download-message" role="status" aria-live="polite"></div>
     </div>
   </div>
   <script>
@@ -183,6 +186,34 @@ var downloadPageTmpl = template.Must(template.New("download").Parse(`<!doctype h
     };
     const pub = document.getElementById('pub-time');
     if (DATA.published_at) pub.textContent = '发布于 ' + new Date(DATA.published_at).toLocaleString();
+    const message = document.getElementById('download-message');
+    function bindDownload(link, asset) {
+      link.addEventListener('click', async (event) => {
+        if (Date.parse(asset.expires_at) > Date.now() + 60000 && link.getAttribute('href') === asset.download_url) return;
+        event.preventDefault();
+        if (link.hasAttribute('aria-busy')) return;
+        link.setAttribute('aria-busy', 'true');
+        message.textContent = '正在获取下载链接…';
+        try {
+          const reply = await fetch('/api/v1/apps/' + encodeURIComponent(DATA.app_id) + '/download-info', {cache: 'no-store'});
+          if (!reply.ok) throw new Error();
+          const fresh = (await reply.json()).data;
+          const next = fresh.assets.find(a => a.id === asset.id && a.sha256 === asset.sha256 && a.file_name === asset.file_name);
+          if (!next || !next.download_url || fresh.version !== DATA.version) {
+            message.textContent = '安装包已更新，请刷新页面后重新选择。';
+            return;
+          }
+          Object.assign(asset, next);
+          link.href = next.download_url;
+          message.textContent = '';
+          window.location.assign(next.download_url);
+        } catch {
+          message.textContent = '获取下载链接失败，请稍后重试。';
+        } finally {
+          link.removeAttribute('aria-busy');
+        }
+      });
+    }
 
     const ua = navigator.userAgent.toLowerCase();
     let plat = 'windows';
@@ -198,6 +229,7 @@ var downloadPageTmpl = template.Must(template.New("download").Parse(`<!doctype h
       rec.style.display = 'block';
       rec.innerHTML = '<a class="primary-btn" href="' + match.download_url + '">下载 ' + match.file_name + ' (' + fmtSize(match.size_bytes) + ')</a>' +
         '<div class="mono" style="margin-top:8px">已自动识别系统：' + match.platform + '/' + match.arch + ' · SHA256: ' + match.sha256.slice(0,16) + '…</div>';
+      bindDownload(rec.querySelector('a'), match);
     }
     const list = document.getElementById('asset-list');
     DATA.assets.forEach(a => {
@@ -207,6 +239,7 @@ var downloadPageTmpl = template.Must(template.New("download").Parse(`<!doctype h
         '<div class="mono">' + a.platform + '/' + a.arch + ' · ' + fmtSize(a.size_bytes) + ' · SHA256 ' + a.sha256.slice(0,16) + '…</div></div>' +
         '<div style="display:flex;gap:8px"><button class="btn-sm" type="button">复制 SHA256</button><a class="btn-sm" href="' + a.download_url + '">下载</a></div>';
       const btn = row.querySelector('button');
+      bindDownload(row.querySelector('a'), a);
       btn.onclick = () => navigator.clipboard.writeText(a.sha256).then(() => { btn.textContent = '已复制'; setTimeout(() => btn.textContent = '复制 SHA256', 1500); });
       list.appendChild(row);
     });

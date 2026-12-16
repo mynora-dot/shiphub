@@ -159,6 +159,7 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
   const [jobsPage, setJobsPage] = useState(1);
   const [lastBackup, setLastBackup] = useState<BackupSnapshot>();
   const [monitorDays, setMonitorDays] = useState<7 | 30>(30);
+  const [monitorAutoRefresh, setMonitorAutoRefresh] = useState(true);
   const [versionOverride, setVersionOverride] = useState<VersionCheckResult>();
   const [checkingVersion, setCheckingVersion] = useState(false);
 
@@ -169,11 +170,11 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
   const docs = useResource('live', apiClient.projects);
   const yaml = useResource('live', apiClient.configYAML);
   const loadMonitor = useCallback((signal: AbortSignal) => apiClient.systemMonitor(monitorDays, signal), [monitorDays]);
-  const monitor = useResource(String(monitorDays), loadMonitor);
-  const alertsResource = useResource('live', apiClient.alertChannels);
-  const blacklistResource = useResource('live', apiClient.ipBlacklist);
+  const monitor = useResource(view === 'monitor' ? String(monitorDays) : null, loadMonitor);
+  const alertsResource = useResource(view === 'monitor' ? 'live' : null, apiClient.alertChannels);
+  const blacklistResource = useResource(view === 'monitor' ? 'live' : null, apiClient.ipBlacklist);
   const loadVersion = useCallback((signal: AbortSignal) => apiClient.versionCheck(false, signal), []);
-  const versionResource = useResource('live', loadVersion);
+  const versionResource = useResource(view === 'monitor' ? 'live' : null, loadVersion);
   const loadJobs = useCallback((signal: AbortSignal) => apiClient.jobs(jobsPage, signal), [jobsPage]);
   const jobs = useResource(String(jobsPage), loadJobs);
   const loadStore = useCallback((signal: AbortSignal) => apiClient.assets(storeFilters, storePage, signal), [storeFilters, storePage]);
@@ -206,10 +207,10 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
       if (document.visibilityState !== 'visible') return;
       reloadJobs();
       if (view === 'dashboard' || view === 'system') reloadDashboard();
-      if (view === 'monitor') reloadMonitor();
-    }, 6000);
+      if (view === 'monitor' && monitorAutoRefresh) reloadMonitor();
+    }, 10000);
     return () => window.clearInterval(timer);
-  }, [view, reloadDashboard, reloadJobs, reloadMonitor]);
+  }, [view, monitorAutoRefresh, reloadDashboard, reloadJobs, reloadMonitor]);
 
   useEffect(() => {
     if (jobsPage !== 1 || jobVersion === undefined) return;
@@ -420,6 +421,7 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
         {view === 'docs' && <DocsMcpView projects={projects}
           onOpenDocSources={() => setModal({ type: 'doc_sources' })} onOpenMcpConfig={() => setModal({ type: 'mcp_config' })} onOpenMcpSandbox={() => setModal({ type: 'mcp_sandbox' })} />}
         {view === 'monitor' && <MonitorView monitor={monitor.data} days={monitorDays} onDaysChange={setMonitorDays}
+          autoRefresh={monitorAutoRefresh} onAutoRefreshChange={setMonitorAutoRefresh}
           versionInfo={versionInfo} checkingVersion={checkingVersion}
           alerts={alertsResource.data ?? []} blacklist={blacklistResource.data ?? []}
           onRefreshMonitor={reloadMonitor} onCheckVersion={() => void checkVersionNow()}

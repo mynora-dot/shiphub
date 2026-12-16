@@ -74,7 +74,12 @@ func (m *Manager) Get(cfg *config.Config, name string) (StorageProvider, error) 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.provider(driverKey{name, settings})
+	key := driverKey{name, settings}
+	p, err := m.provider(key)
+	if err == nil {
+		m.entries[key] = p
+	}
+	return p, err
 }
 
 func (m *Manager) provider(key driverKey) (StorageProvider, error) {

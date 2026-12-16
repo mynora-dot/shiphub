@@ -3,11 +3,14 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"os"
 	"time"
 
@@ -30,6 +33,38 @@ type StorageProvider interface {
 	PresignGetURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error)
 	DeleteObject(ctx context.Context, key string) error
 	HealthCheck(ctx context.Context) (time.Duration, error)
+}
+
+// Errors go to job history and alerts. SDK errors and *url.Error may include
+// credentials, signed URLs or response bodies, so only expose safe categories.
+func transferError(ctx context.Context, err error) error {
+	var ossStatus interface{ HttpStatusCode() int }
+	var s3Status interface{ HTTPStatusCode() int }
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var network net.Error
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.As(err, &ossStatus):
+		return fmt.Errorf("HTTP %d", ossStatus.HttpStatusCode())
+	case errors.As(err, &s3Status):
+		return fmt.Errorf("HTTP %d", s3Status.HTTPStatusCode())
+	case errors.As(err, &cert):
+		return errors.New("TLS certificate verification failed")
+	case errors.As(err, &dns):
+		return errors.New("DNS lookup failed")
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return errors.New("network timeout")
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return errors.New("connection closed early")
+	case errors.As(err, &network):
+		return errors.New("network connection failed")
+	default:
+		return errors.New("transfer failed")
+	}
 }
 
 func Disposition(filename string) string {

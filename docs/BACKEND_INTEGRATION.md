@@ -63,7 +63,7 @@ REST JSON 响应固定为以下结构。失败时 `code` 为业务错误码，`d
 
 | 接口 | 协议响应 |
 | --- | --- |
-| `GET /api/v1/dl/:token` | OSS `302` 或本地文件 `200`/`206`。支持 `Range`。无效 Token 为 `403`，过期为 `410`，应重新获取链接 |
+| `GET /api/v1/dl/:token` | OSS `302` 或本地文件 `200`/`206`。支持 `Range`。无效 Token 为 `403`，过期为 `410`，应重新获取链接。若返回 `429` 或 `503`，按 `Retry-After` 指定的秒数稍后重试 |
 | `GET /api/v1/media/*` | 图片内容，可用 ETag 缓存 |
 | Tauri 更新源 | 原生 JSON，有新版本时返回 `200`，无更新返回空 `204` |
 | Electron / Sparkle 更新源 | 分别返回 YAML 与 RSS XML |
@@ -74,15 +74,26 @@ REST JSON 响应固定为以下结构。失败时 `code` 为业务错误码，`d
 
 GitHub Webhook 使用 `POST /api/v1/webhooks/github`，选择 JSON、Release 和 Push 事件，Secret 与 `SHIPHUB_WEBHOOK_SECRET` 一致。验签基于原始请求体的 `X-Hub-Signature-256`。收到 `202` 后可从同步日志查看任务结果。定时兜底间隔由 `SHIPHUB_SYNC_INTERVAL` 配置，默认为 `30m`。
 
+`SHIPHUB_SYNC_TIMEOUT` 控制单个同步任务的总时限，也用于网关单个文件的后台回源，默认 `2h`。同步时限包括该任务中所有文件的下载和上传。网络较慢时可在 `configs/.env` 中调整，重启服务后生效。安装包和商店资源在重试时会检查同一版本的缓存大小并核对已有的 SHA-256，校验通过即可复用。读取正文时连接中断或提前结束，最多尝试 3 次，每次从头写入新的临时文件。
+
+新安装包在同步时下载并校验，首次导入会消耗额外带宽和本地空间。取源失败且没有可用副本时，更新接口继续选择符合条件的上个版本。若只有远端上传失败，已校验的本地副本仍可下载。仅当同一安装包的 `.sig` 仍在附件清单内但暂时读不到时，保留原签名。
+
+下载签名有效期为 30 分钟。公开页点击时会刷新即将过期的链接，版本或文件变更时提示重新选择。客户端收到 `410` 也应重新查询并核对文件摘要。`HEAD` 会检查实际可读性，缓存未命中时可能触发回源。网关先校验文件再交付。缓存清理后的首次 `Range` 请求如等待超过 350 毫秒，会收到 `503` 和 `Retry-After: 2`，后台继续同一次回源。每个 IP 在同一分钟内对同一链接发起的递增且不重叠的单段请求，每段最多 16 MiB，最多 64 段合计占一次限额。多段、开放区间和带 `If-Range` 的请求独立计数。
+
+监控页检查 ShipHub 自身版本时，若 GitHub 拒绝 `GITHUB_TOKEN`（HTTP 401 或 403），会匿名重试公开的 Release 或标签接口。这只影响版本检查。私有仓库同步出现鉴权错误时，仍需检查该应用绑定的令牌或环境变量中的默认令牌。
+
 1. 在 Release 上传包含平台与架构的安装包，例如 `sample-app-1.2.0-android-arm64.apk`。可随包上传 `SHA256SUMS.txt` 或 `<文件名>.sha256`，也可由同步任务计算。用 `/updates/latest?platform=android&arch=arm64&current_version=1.1.0` 检查 `data.asset`，随后请求其中的 `download_url`。
 2. 启用 `updater_adapters.tauri`、`electron` 或 `sparkle` 后使用各框架对应的路由。Tauri 和 Sparkle 从同名 `<文件名>.sig` 读取签名。Sparkle 支持纯 EdDSA 签名以及 `sign_update` 输出中的 `edSignature="…"`。Electron 使用计算出的 SHA-512，Windows、macOS、Linux 分别使用 EXE、ZIP、AppImage，按需传入 `arch`。上线前用目标客户端验证客户端的签名配置和安装包格式。
-3. 将资源置于 `<app_id>/<category>/<asset_id>/manifest.json` 或 `shared/<category>/<asset_id>/manifest.json`。共享资源的 `app_id` 为 `"*"`。安装包可来自 Git blob、Git LFS 或 manifest 内 `artifact.github_asset_id` 指定的同仓库 Release Asset。Manifest 必须声明文件大小与 SHA-256。图标支持 WebP 或 PNG，截图使用 WebP，每张最多 100 KiB。详情接口先匹配独有资源，再查共享资源。客户端可传 `app_version`、`platform` 和 `include_shared` 来约束结果。
+3. 将资源置于 `<app_id>/<category>/<asset_id>/manifest.json` 或 `shared/<category>/<asset_id>/manifest.json`。共享资源的 `app_id` 为 `"*"`。安装包可来自 Git blob、Git LFS 或 manifest 内 `artifact.github_release_asset_id` 指定的同仓库 Release Asset。旧字段 `artifact.github_asset_id` 仍可使用，两者同时填写时值须一致。Manifest 必须声明文件大小与 SHA-256，JSON 附件同样按这两项校验。图标支持 WebP 或 PNG，截图使用 WebP，每张最多 100 KiB。详情接口先匹配独有资源，再查共享资源。客户端可传 `app_version`、`platform` 和 `include_shared` 来约束结果。
 4. 在 `beta_mode: whitelist` 下，未授权 `device_id` 请求 `channel=beta` 时回退稳定版。开启 `modules.crash_report` 后可提交 `app_version`、`platform`、`os_version`、`error_message` 和 `stack_trace`，每条最多 32 KiB，同一 IP 每分钟最多 5 次，保留 30 天。
 
 ## 存储联调
 
 配置中的 `secret_ref: R2` 对应 `R2_ACCESS_KEY_ID`、`R2_ACCESS_KEY_SECRET` 和可选的 `R2_SESSION_TOKEN`。每个驱动应使用限定到目标桶及前缀的凭证。管理端探针执行 Put、签名 GET、Delete，并实际比对下载的内容。
 
+- 单个驱动的探活时限为 30 秒，临时对象清理另有 5 秒。遇到网络中断、HTTP 408 或 5xx 时，探针会重试一次 GET。签名被拒绝或内容不匹配会直接报错。
+- `aliyun-oss`、`cloudflare-r2`、`s3` 和 `tencent-cos` 上传达到 16 MiB 的可定位文件时，默认使用 8 MiB 分片，最多并发上传两片。SDK 可单独重试失败的分片。凭证需允许初始化、上传、完成和取消分片上传。探活会额外用一个很小的分片执行初始化、上传和合并，失败时尝试取消，并清理测试对象。
+- 签名 GET 探测失败时暂停该驱动的跳转，签名读取恢复后重新启用。网关对远端文件做签名读取检查，成功结果缓存一分钟，`HEAD` 强制检查。无法跳转时依次尝试已校验缓存、存储源站和 GitHub。客户端收到 `302` 后若下载域名发生故障，应重新请求网关链接。
 - 资源指定的驱动优先于应用绑定。路由结果为 `local` 且体积高于阈值时，分流到 `default_large_storage`。默认阈值为 20 MiB，未配置默认远程驱动时保留在本地。应用可覆盖阈值。
 - `aliyun-oss` 使用阿里云 OSS V4 签名。`endpoint` 使用对应地域的服务地址，`domain` 可填已经绑定至该桶的 CNAME。`tencent-cos` 与 `s3` 使用 SigV4，经自定义 `domain` 下载时，网关须识别签名使用的主机名与路径中的桶名。首次配置先保持 `domain` 为空并运行探针。
 - `cloudflare-r2` 默认直签到 R2 S3 API，`region` 填 `auto`。使用加速域名时，将 Worker 绑定到专用下载域名，设置 `R2_API_ORIGIN` 为与 `endpoint` 相同的 HTTPS 源站，`R2_BUCKET` 为与 `bucket` 相同的桶名。将 Worker 域名填入 `domain` 后再跑探针。Worker 仅转发该桶的签名 GET，保留 Range，由 R2 校验签名。桶保持私有。 [R2 Worker](../deploy/r2-download-worker.js)

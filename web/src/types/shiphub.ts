@@ -392,6 +392,17 @@ export interface SystemMonitor {
     failed_24h: number;
     last_job_at: string;
   };
+  traffic: {
+    today_bytes: number;
+    today_oss_bytes: number;
+    today_local_bytes: number;
+    period_bytes: number;
+    period_oss_bytes: number;
+    period_local_bytes: number;
+    total_bytes: number;
+    total_oss_bytes: number;
+    total_local_bytes: number;
+  };
   storage_providers: {
     id: string;
     type: StorageType;
@@ -404,6 +415,9 @@ export interface SystemMonitor {
     downloads: number;
     oss_downloads: number;
     updates: number;
+    download_bytes: number;
+    oss_download_bytes: number;
+    local_download_bytes: number;
   }[];
   top_assets: {
     app_id: string;
@@ -411,10 +425,14 @@ export interface SystemMonitor {
     platform: string;
     arch: string;
     storage_provider: string;
+    size_bytes: number;
     download_count: number;
+    traffic_bytes: number;
   }[];
+  top_ips: IPTrafficStat[];
   ssl: SSLStatus[];
   probes: ProbeRecord[];
+  probe_summary: ProbeSummary[];
   security: {
     rate_limited_24h: number;
     rate_limited_ips: {
@@ -446,6 +464,29 @@ export interface ProbeRecord {
   latency_ms: number;
   error_message?: string;
   checked_at: string;
+}
+
+export interface ProbeSummary {
+  provider_id: string;
+  last_ok: boolean;
+  last_latency_ms: number;
+  last_error?: string;
+  last_checked_at: string;
+  ok_24h: number;
+  total_24h: number;
+  availability_pct: number;
+}
+
+export interface IPTrafficStat {
+  ip: string;
+  downloads: number;
+  total_bytes: number;
+  oss_bytes: number;
+  local_bytes: number;
+  last_app_id?: string;
+  last_file?: string;
+  last_at: string;
+  blocked: boolean;
 }
 
 export type AlertKind = 'feishu' | 'dingtalk' | 'wecom' | 'bark' | 'webhook';

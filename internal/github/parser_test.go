@@ -14,6 +14,8 @@ func TestAssetAndChecksums(t *testing.T) {
 		{"App-x64-universal.dmg", "macos", "universal"},
 		{"App-win64.exe", "windows", "x64"},
 		{"app-linux-x86_64.AppImage", "linux", "x64"},
+		{"app-x86_64.AppImage.tar.gz", "linux", "x64"},
+		{"App-1.2.0-arm64-mac.zip", "macos", "arm64"},
 		{"app.ipa", "ios", "universal"},
 		{"App.exe.sha256", "", "universal"},
 		{"SHA256SUMS.txt", "", "universal"},

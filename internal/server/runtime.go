@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"shiphub/internal/adminauth"
@@ -104,6 +105,7 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 	}
 	env.AdminPassword = ""
 	jobs := scheduler.New(database, log)
+	jobs.JobTimeout = env.SyncTimeout
 	r := &Runtime{DB: database, jobs: jobs, log: log, cancel: cancel, metrics: db.NewMetrics(database)}
 	cfg, err := config.Open(env.ConfigPath, env.LocalCacheMaxMB, func(candidate *config.Config) error {
 		if err := stores.Prepare(candidate); err != nil {
@@ -118,7 +120,8 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 	}
 	r.Config = cfg
 	r.updates = &update.Service{DB: database, Config: cfg.Get, Storage: stores, GitHub: gh,
-		Signer: token.New(env.HMACSecret, nil), Metrics: r.metrics, PublicURL: env.PublicURL, Context: ctx,
+		TransferTimeout: env.SyncTimeout,
+		Signer:          token.New(env.HMACSecret, nil), Metrics: r.metrics, PublicURL: env.PublicURL, Context: ctx,
 		ResolveToken: func(c context.Context, tokenID string) (string, error) { return r.resolveToken(c, env, tokenID) },
 		Retry:        func(id string) { r.enqueue(ctx, api.Tasks(cfg.Get(), id, "release", "cron")) }}
 	r.docs = &docs.Service{DB: database, Config: cfg.Get, GitHub: gh}
@@ -134,6 +137,7 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 	if err := monitorSvc.LoadBlacklist(ctx); err != nil {
 		log.Error("load ip blacklist failed", "error", err)
 	}
+	r.updates.OnDownload = monitorSvc.RecordIPTraffic
 	r.api = &api.Server{
 		Options: api.Options{Dev: env.Dev, TrustedProxies: env.TrustedProxies, Logger: log, Health: r.health},
 		Env:     env, Config: cfg, DB: database, Storage: stores, Updates: r.updates, Docs: r.docs, Store: r.store,
@@ -234,6 +238,7 @@ func (r *Runtime) maintenance(ctx context.Context, interval time.Duration) {
 	defer flush.Stop()
 	defer probeTick.Stop()
 	defer sslTick.Stop()
+	var probing, checkingSSL atomic.Bool
 	for {
 		select {
 		case <-ctx.Done():
@@ -241,14 +246,22 @@ func (r *Runtime) maintenance(ctx context.Context, interval time.Duration) {
 		case <-poll.C:
 			r.enqueue(ctx, api.Tasks(r.Config.Get(), "all", "full", "cron"))
 		case <-probeTick.C:
-			pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			r.api.ProbeRemoteProviders(pctx, r.Config.Get())
-			cancel()
+			if probing.CompareAndSwap(false, true) {
+				go func() {
+					defer probing.Store(false)
+					pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					defer cancel()
+					r.api.ProbeRemoteProviders(pctx, r.Config.Get())
+				}()
+			}
 		case <-sslTick.C:
-			if r.api.Monitor != nil {
-				sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				r.api.Monitor.CheckAllSSL(sctx, r.api.Env.PublicURL, r.Config.Get(), true)
-				cancel()
+			if r.api.Monitor != nil && checkingSSL.CompareAndSwap(false, true) {
+				go func() {
+					defer checkingSSL.Store(false)
+					sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					defer cancel()
+					r.api.Monitor.CheckAllSSL(sctx, r.api.Env.PublicURL, r.Config.Get(), true)
+				}()
 			}
 		case <-purge.C:
 			if err := r.api.CleanupCache(ctx); err != nil && ctx.Err() == nil {
@@ -259,10 +272,16 @@ func (r *Runtime) maintenance(ctx context.Context, interval time.Duration) {
 			}
 			if r.api.Monitor != nil {
 				r.api.Monitor.PruneProbes(ctx)
+				r.api.Monitor.PruneSecurity(ctx)
 			}
 		case <-flush.C:
 			if err := r.metrics.Flush(ctx); err != nil && ctx.Err() == nil {
 				r.log.Error("metrics flush failed", "error", err)
+			}
+			if r.api.Monitor != nil {
+				if err := r.api.Monitor.FlushIPTraffic(ctx); err != nil && ctx.Err() == nil {
+					r.log.Error("ip traffic flush failed", "error", err)
+				}
 			}
 		}
 	}
@@ -329,7 +348,7 @@ func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task)
 	if (task.Kind == "full" || task.Kind == "release") && app.Modules.Updates && matches(app.Repo) {
 		add(r.updates.Sync(appCtx, cfg, app, task.ReleaseID, task.Action))
 	}
-	if (task.Kind == "full" || task.Kind == "docs") && app.Modules.Docs && matches(app.Repo) {
+	if ctx.Err() == nil && (task.Kind == "full" || task.Kind == "docs") && app.Modules.Docs && matches(app.Repo) {
 		summary, err := r.docs.Sync(appCtx, app.ID, app.MainRepo())
 		add(summary, err)
 		if err == nil {
@@ -337,10 +356,13 @@ func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task)
 			result = errors.Join(result, err)
 		}
 	}
-	if (task.Kind == "full" || task.Kind == "store_assets") && app.Modules.Store && app.AssetsRepo != "" && matches(app.AssetsRepo) {
+	if ctx.Err() == nil && (task.Kind == "full" || task.Kind == "store_assets") && app.Modules.Store && app.AssetsRepo != "" && matches(app.AssetsRepo) {
 		add(r.store.Sync(appCtx, cfg, app.ID, config.Repository{
 			Enabled: true, Repo: app.AssetsRepo, Branch: app.AssetsBranch, Private: app.Private, GitHubTokenID: app.GitHubTokenID,
 		}, app))
+	}
+	if result == nil {
+		result = ctx.Err()
 	}
 	return scheduler.Summaries(summaries), result
 }

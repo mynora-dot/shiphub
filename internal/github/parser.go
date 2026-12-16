@@ -13,6 +13,7 @@ import (
 
 var (
 	windowsName = regexp.MustCompile(`(?:^|[-_. ])win(?:dows|32|64)?(?:[-_. ]|$)`)
+	macName     = regexp.MustCompile(`(?:^|[-_. ])mac(?:[-_. ]|$)`)
 	x86Name     = regexp.MustCompile(`(?:^|[-_. ])x86(?:[-_. ]|$)`)
 	hexDigest   = regexp.MustCompile(`(?i)^[a-f0-9]{64}$`)
 )
@@ -56,11 +57,11 @@ func ParseAsset(name string, overrides []config.MatchRule) (PlatformAsset, bool)
 		out.Platform = "linux"
 	default:
 		switch {
-		case hasAny(n, "macos", "darwin", "osx", ".app.tar."):
+		case hasAny(n, "macos", "darwin", "osx", ".app.tar.") || macName.MatchString(n):
 			out.Platform = "macos"
 		case windowsName.MatchString(n):
 			out.Platform = "windows"
-		case strings.Contains(n, "linux"):
+		case strings.Contains(n, "linux") || strings.HasSuffix(n, ".appimage.tar.gz"):
 			out.Platform = "linux"
 		}
 	}

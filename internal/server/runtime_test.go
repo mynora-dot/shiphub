@@ -159,17 +159,26 @@ func TestWebhookSyncOSSAndLocalRange(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Method {
+		case http.MethodPost:
+			if r.URL.Query().Has("uploads") {
+				fmt.Fprint(w, `<InitiateMultipartUploadResult><UploadId>probe</UploadId></InitiateMultipartUploadResult>`)
+			} else if r.URL.Query().Get("uploadId") == "probe" {
+				fmt.Fprint(w, `<CompleteMultipartUploadResult><ETag>done</ETag></CompleteMultipartUploadResult>`)
+			} else {
+				http.NotFound(w, r)
+			}
 		case http.MethodPut:
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
 				t.Error("upload lacked S3 signature")
 			}
 			objects[r.URL.Path], _ = io.ReadAll(r.Body)
+			w.Header().Set("ETag", `"test-part"`)
 		case http.MethodGet:
 			if r.URL.Query().Get("X-Amz-Signature") == "" {
 				t.Error("download lacked S3 signature")
 			}
 			if body, ok := objects[r.URL.Path]; ok {
-				w.Write(body)
+				http.ServeContent(w, r, "app.apk", time.Time{}, bytes.NewReader(body))
 			} else {
 				http.NotFound(w, r)
 			}
@@ -239,6 +248,19 @@ func TestWebhookSyncOSSAndLocalRange(t *testing.T) {
 		t.Fatal("OSS bytes mismatch")
 	}
 	local := latest("local-app")
+	// The first requests after eviction share one fetch and only receive
+	// verified bytes. A same-size damaged cache must also trigger a refill.
+	cache, err := app.api.Storage.Local(app.Config.Get())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	if err := app.DB.Read.QueryRow(`SELECT object_key FROM release_assets WHERE app_id='local-app'`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.PutObject(context.Background(), key, bytes.NewReader(make([]byte, len(artifact))), int64(len(artifact)), ""); err != nil {
+		t.Fatal(err)
+	}
 	const clients = 5
 	var wg sync.WaitGroup
 	for range clients {
@@ -258,8 +280,8 @@ func TestWebhookSyncOSSAndLocalRange(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if pulls.Load() != 2 {
-		t.Fatalf("expected one OSS pull and one merged cache pull, got %d", pulls.Load())
+	if pulls.Load() != 3 {
+		t.Fatalf("expected two sync pulls and one merged repair, got %d", pulls.Load())
 	}
 	req, _ := http.NewRequest("GET", srv.URL+local.Asset.URL, nil)
 	req.Header.Set("Range", "bytes=5-25")

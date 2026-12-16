@@ -20,6 +20,13 @@ func TestManifestSchemaAndCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"github_asset_id", "github_release_asset_id"} {
+		withRelease := strings.Replace(raw, `"size_bytes":1290`, `"size_bytes":1290,"`+name+`":42`, 1)
+		got, e := Parse([]byte(withRelease), "music-hub", "theme", "night")
+		if e != nil || got.Artifact.GitHubAssetID != 42 {
+			t.Fatalf("%s did not select asset 42: %v", name, e)
+		}
+	}
 	for _, row := range []struct {
 		version, platform string
 		want              bool
@@ -36,6 +43,8 @@ func TestManifestSchemaAndCompatibility(t *testing.T) {
 		}
 	}
 	for _, modification := range [][2]string{
+		{`"size_bytes":1290`, `"size_bytes":1290,"github_asset_id":41,"github_release_asset_id":42`},
+		{`"size_bytes":1290`, `"size_bytes":1290,"wrong_field":1`},
 		{`"app_id":"music-hub"`, `"app_id":"another"`}, {"package.zip", "../package.zip"},
 		{"moon-star", ""}, {"#ffffff", "red"}, {strings.Repeat("a", 64), "short"},
 		{`"supports_glass":true`, `"arbitrary":true`}, {"2.0.0", "1.0.0"},

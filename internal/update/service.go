@@ -24,18 +24,20 @@ import (
 var ErrChannel = errors.New("update channel is not enabled")
 
 type Service struct {
-	DB        *db.DB
-	Config    func() *config.Config
-	Storage   *storage.Manager
-	GitHub    *github.Client
-	Signer    *token.Signer
-	Metrics   *db.Metrics
-	PublicURL string
-	Context   context.Context
+	DB              *db.DB
+	Config          func() *config.Config
+	Storage         *storage.Manager
+	GitHub          *github.Client
+	Signer          *token.Signer
+	Metrics         *db.Metrics
+	PublicURL       string
+	Context         context.Context
+	TransferTimeout time.Duration
 
 	StoreDownload func(context.Context, int64) (Download, error)
 	ResolveToken  func(context.Context, string) (string, error)
 	Retry         func(string)
+	OnDownload    func(ip, appID, fileName string, bytes int64, offloaded bool)
 	flights       singleflight.Group
 }
 
@@ -111,7 +113,7 @@ func (s *Service) Latest(ctx context.Context, a config.App, q Query) (Result, er
 		FROM releases r JOIN release_assets ra ON ra.release_id=r.id
 		WHERE r.app_id=? AND r.status='active' AND r.retention_pruned=0 AND (r.channel='stable' OR ?='beta')
 		AND (ra.platform=? OR ra.platform='universal') AND (ra.arch=? OR ra.arch='universal')
-		AND length(ra.sha256)=64`, a.ID, q.Channel, q.Platform, q.Arch)
+		AND length(ra.sha256)=64 AND (ra.sync_status<>'failed' OR ra.sha512<>'')`, a.ID, q.Channel, q.Platform, q.Arch)
 	if err != nil {
 		return out, err
 	}

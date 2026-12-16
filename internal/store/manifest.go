@@ -65,6 +65,25 @@ type Artifact struct {
 	GitHubAssetID int64  `json:"github_release_asset_id,omitempty"`
 }
 
+func (a *Artifact) UnmarshalJSON(raw []byte) error {
+	type fields Artifact
+	var input struct {
+		fields
+		LegacyID *int64 `json:"github_asset_id"`
+	}
+	if err := decode(raw, &input); err != nil {
+		return err
+	}
+	if input.LegacyID != nil {
+		if input.GitHubAssetID != 0 && input.GitHubAssetID != *input.LegacyID {
+			return errors.New("artifact: conflicting GitHub release asset IDs")
+		}
+		input.GitHubAssetID = *input.LegacyID
+	}
+	*a = Artifact(input.fields)
+	return nil
+}
+
 func Category(s string) bool { return slices.Contains([]string{"theme", "font", "plugin", "rule"}, s) }
 func ID(s string) bool       { return slug.MatchString(s) }
 

@@ -21,6 +21,7 @@ import (
 )
 
 type S3 struct {
+	deliveryHealth
 	name, kind, bucket, prefix string
 	client                     *s3.Client
 	signer                     *s3.PresignClient
@@ -95,9 +96,19 @@ func (s *S3) PutObject(ctx context.Context, key string, body io.Reader, size int
 		input.ContentDisposition = aws.String(Disposition(path.Base(key)))
 		input.CacheControl = aws.String("public, max-age=31536000, immutable")
 	}
+	if file, ok := body.(interface {
+		io.ReaderAt
+		io.Seeker
+	}); ok && size >= 16*config.MiB {
+		offset, err := file.Seek(0, io.SeekCurrent)
+		if err != nil || offset < 0 || size > 1<<53 {
+			return fmt.Errorf("storage %s: invalid upload source or size", s.name)
+		}
+		return s.uploadParts(ctx, input, io.NewSectionReader(file, offset, size), size)
+	}
 	_, err = s.client.PutObject(ctx, input)
 	if err != nil {
-		return fmt.Errorf("storage %s: PutObject failed", s.name)
+		return fmt.Errorf("storage %s: PutObject failed: %w", s.name, transferError(ctx, err))
 	}
 	return nil
 }
@@ -112,6 +123,18 @@ func (s *S3) StatObject(ctx context.Context, key string) (*ObjectMeta, error) {
 		return nil, fmt.Errorf("storage %s: HeadObject failed", s.name)
 	}
 	return &ObjectMeta{Key: key, SizeBytes: aws.ToInt64(meta.ContentLength), ContentType: aws.ToString(meta.ContentType), ETag: aws.ToString(meta.ETag)}, nil
+}
+
+func (s *S3) OpenObject(ctx context.Context, key string) (io.ReadCloser, error) {
+	k, err := s.object(key)
+	if err != nil {
+		return nil, err
+	}
+	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: k})
+	if err != nil {
+		return nil, transferError(ctx, err)
+	}
+	return obj.Body, nil
 }
 
 func (s *S3) PresignGetURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
@@ -151,12 +174,20 @@ func (s *S3) DeleteObject(ctx context.Context, key string) error {
 		return err
 	}
 	if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: name}); err != nil {
-		return fmt.Errorf("storage %s: DeleteObject failed", s.name)
+		return fmt.Errorf("storage %s: DeleteObject failed: %w", s.name, transferError(ctx, err))
 	}
 	return nil
 }
 
 func (s *S3) HealthCheck(ctx context.Context) (time.Duration, error) { return remoteProbe(ctx, s) }
+
+func (s *S3) probeMultipart(ctx context.Context, key string, payload []byte) error {
+	k, err := s.object(key)
+	if err != nil {
+		return err
+	}
+	return s.uploadParts(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: k, ContentType: aws.String("text/plain")}, bytes.NewReader(payload), int64(len(payload)))
+}
 
 func (s *S3) cdnProbeSigner() (*cdnSigner, string) { return s.cdn, s.prefix }
 
@@ -165,6 +196,9 @@ type cdnProbeProvider interface {
 }
 
 func remoteProbe(ctx context.Context, provider StorageProvider) (elapsed time.Duration, result error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	start := time.Now()
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -185,36 +219,28 @@ func remoteProbe(ctx context.Context, provider StorageProvider) (elapsed time.Du
 	if err != nil {
 		return 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, signed, nil)
-	if err != nil {
-		return 0, errors.New("invalid probe URL")
+	status, body, err := probeGET(ctx, signed, "")
+	if delivery, ok := provider.(interface{ recordRead(bool) }); ok && ctx.Err() == nil {
+		delivery.recordRead(err == nil && status == http.StatusOK && bytes.Equal(body, payload))
 	}
-	httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, errors.New("signed probe GET failed")
+		return 0, fmt.Errorf("signed probe GET failed: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256))
-	if err != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(body, payload) {
-		return 0, fmt.Errorf("signed probe GET failed (HTTP %d or invalid body)", resp.StatusCode)
+	if status != http.StatusOK {
+		return 0, fmt.Errorf("signed probe GET failed: HTTP %d", status)
+	}
+	if !bytes.Equal(body, payload) {
+		return 0, errors.New("signed probe GET failed: invalid body")
 	}
 	if cp, ok := provider.(cdnProbeProvider); ok {
 		if cdn, prefix := cp.cdnProbeSigner(); cdn.enabled() {
 			// Verify HTTP Range (resume download) support on CDN.
-			rangeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, signed, nil)
+			status, rangeBody, err := probeGET(ctx, signed, "bytes=0-6")
 			if err != nil {
-				return 0, errors.New("invalid range probe URL")
+				return 0, fmt.Errorf("CDN Range probe failed: %w", err)
 			}
-			rangeReq.Header.Set("Range", "bytes=0-6")
-			rangeResp, err := httpClient.Do(rangeReq)
-			if err != nil {
-				return 0, errors.New("CDN Range probe failed")
-			}
-			rangeBody, rerr := io.ReadAll(io.LimitReader(rangeResp.Body, 64))
-			rangeResp.Body.Close()
-			if rerr != nil || rangeResp.StatusCode != http.StatusPartialContent || !bytes.Equal(rangeBody, payload[:7]) {
-				return 0, fmt.Errorf("CDN does not support Range resume (expected HTTP 206 with 7 bytes, got HTTP %d); enable Range回源 in CDN console", rangeResp.StatusCode)
+			if status != http.StatusPartialContent || !bytes.Equal(rangeBody, payload[:7]) {
+				return 0, fmt.Errorf("CDN Range probe failed: expected HTTP 206 with 7 matching bytes, got HTTP %d", status)
 			}
 			// Verify unsigned URL is rejected when CDN edge auth is enabled.
 			if cdn.requiresAuth() {
@@ -222,20 +248,64 @@ func remoteProbe(ctx context.Context, provider StorageProvider) (elapsed time.Du
 				if prefix != "" {
 					fullKey = prefix + "/" + key
 				}
-				rawReq, err := http.NewRequestWithContext(ctx, http.MethodGet, cdn.unsignedURL(fullKey), nil)
+				status, _, err := probeGET(ctx, cdn.unsignedURL(fullKey), "")
 				if err != nil {
-					return 0, errors.New("invalid unsigned probe URL")
+					return 0, fmt.Errorf("CDN unsigned security probe failed: %w", err)
 				}
-				rawResp, err := httpClient.Do(rawReq)
-				if err != nil {
-					return 0, errors.New("CDN unsigned security probe failed")
+				if status >= 200 && status < 300 {
+					return 0, fmt.Errorf("CDN security warning: unsigned URL returned HTTP %d; enable URL auth and private bucket origin in CDN console", status)
 				}
-				rawResp.Body.Close()
-				if rawResp.StatusCode == http.StatusOK || rawResp.StatusCode == http.StatusPartialContent {
-					return 0, fmt.Errorf("CDN security warning: unsigned URL returned HTTP %d; enable URL auth and private bucket origin in CDN console", rawResp.StatusCode)
+				if status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusNotFound {
+					return 0, fmt.Errorf("CDN unsigned security probe inconclusive: HTTP %d", status)
 				}
 			}
 		}
 	}
+	if p, ok := provider.(interface {
+		probeMultipart(context.Context, string, []byte) error
+	}); ok {
+		if err := p.probeMultipart(ctx, key, payload); err != nil {
+			return 0, fmt.Errorf("multipart probe failed: %w", err)
+		}
+	}
 	return 0, nil
+}
+
+// Retry the read, never the whole probe. All attempts use the same temporary
+// object and signature, and the caller's deadline still bounds the full check.
+func probeGET(ctx context.Context, address, byteRange string) (int, []byte, error) {
+	client := &http.Client{
+		Timeout:       12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			return 0, nil, errors.New("invalid probe URL")
+		}
+		if byteRange != "" {
+			req.Header.Set("Range", byteRange)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			status := resp.StatusCode
+			var body []byte
+			if status == http.StatusOK || status == http.StatusPartialContent {
+				body, err = io.ReadAll(io.LimitReader(resp.Body, 256))
+			}
+			resp.Body.Close()
+			transient := status == http.StatusRequestTimeout || status >= 500
+			if err == nil && (attempt > 0 || !transient) {
+				return status, body, nil
+			}
+		}
+		if attempt > 0 || ctx.Err() != nil {
+			return 0, nil, transferError(ctx, err)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }

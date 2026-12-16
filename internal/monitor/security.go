@@ -71,20 +71,58 @@ func (s *Service) IsBlocked(ip string) bool {
 }
 
 func (s *Service) ListBlacklist(ctx context.Context) ([]BlacklistEntry, error) {
-	rows, err := s.DB.Read.QueryContext(ctx, `SELECT ip, reason, expires_at, created_at FROM ip_blacklist ORDER BY created_at DESC`)
+	rows, err := s.DB.Read.QueryContext(ctx, `SELECT ip, reason, expires_at, created_at FROM ip_blacklist
+		WHERE expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP
+		ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	now := time.Now().UTC()
 	out := []BlacklistEntry{}
 	for rows.Next() {
 		var e BlacklistEntry
 		if err := rows.Scan(&e.IP, &e.Reason, &e.ExpiresAt, &e.CreatedAt); err != nil {
 			return nil, err
 		}
+		if e.ExpiresAt != nil && now.After(*e.ExpiresAt) {
+			continue
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// PruneSecurity removes expired blacklist rows and stale in-memory rate-limit/cooldown entries.
+func (s *Service) PruneSecurity(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	now := time.Now().UTC()
+	if s.DB != nil {
+		_, _ = s.DB.Write.ExecContext(ctx, `DELETE FROM ip_blacklist WHERE expires_at IS NOT NULL AND expires_at <= ?`, now)
+	}
+	s.secMu.Lock()
+	for ip, exp := range s.blockedIPs {
+		if exp != nil && now.After(*exp) {
+			delete(s.blockedIPs, ip)
+		}
+	}
+	for ip, hit := range s.rateHits {
+		if now.Sub(hit.lastAt) > 24*time.Hour {
+			delete(s.rateHits, ip)
+		}
+	}
+	s.secMu.Unlock()
+
+	s.mu.Lock()
+	for k, t := range s.cooldowns {
+		if time.Since(t) > 2*time.Hour {
+			delete(s.cooldowns, k)
+		}
+	}
+	s.mu.Unlock()
+	s.PruneIPTraffic(ctx)
 }
 
 func (s *Service) BlockIP(ctx context.Context, rawIP, reason string, ttlHours int) (BlacklistEntry, error) {

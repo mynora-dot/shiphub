@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"shiphub/internal/config"
@@ -52,7 +51,7 @@ func (s *Server) storageList(c *gin.Context) {
 		"storage_policy": cfg.StoragePolicy, "storage_providers": cfg.StorageProviders,
 		"credential_hints": hints,
 		"cdn_key_hints":    cdnHints,
-		"cache": gin.H{"size_bytes": total, "max_bytes": cfg.StoragePolicy.LocalCacheMaxMB * config.MiB, "files": files},
+		"cache":            gin.H{"size_bytes": total, "max_bytes": cfg.StoragePolicy.LocalCacheMaxMB * config.MiB, "files": files},
 	})
 }
 
@@ -210,7 +209,7 @@ func (s *Server) storageTest(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), providerProbeTimeout)
 	defer cancel()
 	latency, err := p.HealthCheck(ctx)
 	var message string

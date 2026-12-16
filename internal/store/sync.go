@@ -234,7 +234,7 @@ func (s *Service) invalidate(ctx context.Context, owner, category, id string, so
 
 func (s *Service) openPackage(ctx context.Context, repo, blob string, releaseID int64, a Artifact) (io.ReadCloser, error) {
 	if releaseID > 0 {
-		return s.GitHub.OpenAsset(ctx, repo, releaseID)
+		return s.GitHub.OpenPackage(ctx, repo, releaseID)
 	}
 	if strings.HasPrefix(blob, "lfs:") {
 		return s.GitHub.OpenLFS(ctx, repo, a.SHA256, a.Size)
@@ -246,12 +246,10 @@ func (s *Service) openPackage(ctx context.Context, repo, blob string, releaseID 
 }
 
 func (s *Service) stage(ctx context.Context, cfg *config.Config, local *storage.Local, repo, name, blob, key string, a Artifact) error {
-	body, err := s.openPackage(ctx, repo, blob, a.GitHubAssetID, a)
+	_, err := local.Stage(ctx, key, a.Size, a.SHA256, func(ctx context.Context) (io.ReadCloser, error) {
+		return s.openPackage(ctx, repo, blob, a.GitHubAssetID, a)
+	})
 	if err != nil {
-		return err
-	}
-	defer body.Close()
-	if _, err := storage.Receive(ctx, local, key, body, a.Size, a.SHA256, nil); err != nil {
 		return err
 	}
 	if name == "local" {

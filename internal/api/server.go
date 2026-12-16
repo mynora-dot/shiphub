@@ -188,6 +188,10 @@ func fail(c *gin.Context, err error) {
 		invalid(c, err.Error())
 	case errors.Is(err, update.ErrUnavailable):
 		Failure(c, http.StatusBadGateway, Upstream, err.Error())
+	case errors.Is(err, update.ErrWarming):
+		c.Header("Retry-After", "2")
+		c.Header("Cache-Control", "no-store")
+		Failure(c, http.StatusServiceUnavailable, Upstream, err.Error())
 	default:
 		Failure(c, http.StatusInternalServerError, Internal, "internal error")
 	}
@@ -281,7 +285,8 @@ func (s *Server) latest(c *gin.Context) {
 
 func (s *Server) download(c *gin.Context) {
 	w := &fileResponse{ResponseWriter: c.Writer}
-	if err := s.Updates.Serve(w, c.Request, c.Param("token")); err != nil {
+	req := c.Request.WithContext(update.WithClientIP(c.Request.Context(), c.ClientIP()))
+	if err := s.Updates.Serve(w, req, c.Param("token")); err != nil {
 		fail(c, err)
 		return
 	}

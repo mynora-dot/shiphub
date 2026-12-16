@@ -1,8 +1,10 @@
 package api
 
 import (
+	"crypto/sha256"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,10 +53,28 @@ func limit(perMinute int) gin.HandlerFunc {
 }
 
 type downloadBucket struct {
-	minStart  time.Time
-	minCount  int
-	hourStart time.Time
-	hourCount int
+	minStart   time.Time
+	minCount   int
+	hourStart  time.Time
+	hourCount  int
+	rangeToken [32]byte
+	rangeLeft  int
+	rangeEnd   uint64
+}
+
+func downloadSegment(c *gin.Context) (uint64, uint64, bool) {
+	token := c.Param("token")
+	raw, ok := strings.CutPrefix(c.GetHeader("Range"), "bytes=")
+	if token == "" || !ok || c.GetHeader("If-Range") != "" {
+		return 0, 0, false
+	}
+	start, end, ok := strings.Cut(raw, "-")
+	first, e1 := strconv.ParseUint(start, 10, 63)
+	last, e2 := strconv.ParseUint(end, 10, 63)
+	if !ok || e1 != nil || e2 != nil || last < first || last-first >= 16<<20 {
+		return 0, 0, false
+	}
+	return first, last, true
 }
 
 // downloadLimit enforces IP blacklist blocking and dynamic per-minute/per-hour IP rate limits on download signing
@@ -75,6 +95,11 @@ func downloadLimit(limits func() (perMinute, perHour int), isBlocked func(string
 			return
 		}
 		perMinute, perHour := 20, 60
+		first, last, segment := downloadSegment(c)
+		var token [32]byte
+		if segment {
+			token = sha256.Sum256([]byte(c.Param("token")))
+		}
 		if limits != nil {
 			m, h := limits()
 			if m > 0 {
@@ -98,6 +123,7 @@ func downloadLimit(limits func() (perMinute, perHour int), isBlocked func(string
 		if now.Sub(entry.minStart) >= time.Minute {
 			entry.minStart = now
 			entry.minCount = 0
+			entry.rangeLeft = 0
 		}
 		if now.Sub(entry.hourStart) >= time.Hour {
 			entry.hourStart = now
@@ -105,10 +131,23 @@ func downloadLimit(limits func() (perMinute, perHour int), isBlocked func(string
 		}
 		known := entry.minCount > 0 || entry.hourCount > 0
 		var retryAfter int
-		allowed := (known || len(clients) < 16384) && entry.minCount < perMinute && entry.hourCount < perHour
+		// Charge up to 64 bounded slices of the same signed link as one
+		// download. Open-ended and multi-range requests always pay full cost.
+		resuming := segment && entry.rangeLeft > 0 && entry.rangeToken == token && first > entry.rangeEnd
+		allowed := resuming || (known || len(clients) < 16384) && entry.minCount < perMinute && entry.hourCount < perHour
 		if allowed {
-			entry.minCount++
-			entry.hourCount++
+			if resuming {
+				entry.rangeLeft--
+				entry.rangeEnd = last
+			} else {
+				entry.minCount++
+				entry.hourCount++
+				if segment {
+					entry.rangeToken = token
+					entry.rangeLeft = 63
+					entry.rangeEnd = last
+				}
+			}
 			clients[ip] = entry
 		} else if entry.hourCount >= perHour {
 			retryAfter = max(1, 3600-int(now.Sub(entry.hourStart).Seconds()))

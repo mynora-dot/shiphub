@@ -174,6 +174,18 @@ func (g *Client) get(ctx context.Context, endpoint, accept, etag string) (*http.
 		}
 		resp, err := g.http.Do(req)
 		if err != nil {
+			var transport *url.Error
+			if attempt < 2 && errors.As(err, &transport) && ctx.Err() == nil {
+				var network net.Error
+				if errors.As(transport.Err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+					select {
+					case <-time.After(time.Duration(attempt+1) * 300 * time.Millisecond):
+						continue
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+			}
 			return nil, fmt.Errorf("GitHub request failed: %w", safeNetworkError(ctx))
 		}
 		if resp.StatusCode == 200 || resp.StatusCode == 304 {
@@ -311,11 +323,21 @@ func (g *Client) Release(ctx context.Context, repo string, id int64) (Release, e
 }
 
 func (g *Client) OpenAsset(ctx context.Context, repo string, id int64) (io.ReadCloser, error) {
+	return g.openAsset(ctx, repo, id, false)
+}
+
+// OpenPackage is only used with a mandatory manifest size and digest. A JSON
+// attachment is legitimate here, and API metadata cannot pass those checks.
+func (g *Client) OpenPackage(ctx context.Context, repo string, id int64) (io.ReadCloser, error) {
+	return g.openAsset(ctx, repo, id, true)
+}
+
+func (g *Client) openAsset(ctx context.Context, repo string, id int64, allowJSON bool) (io.ReadCloser, error) {
 	resp, err := g.get(ctx, fmt.Sprintf("/repos/%s/releases/assets/%d", repo, id), "application/octet-stream", "")
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK || strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+	if resp.StatusCode != http.StatusOK || (!allowJSON && strings.Contains(resp.Header.Get("Content-Type"), "application/json")) {
 		resp.Body.Close()
 		// GitHub returns asset metadata when the caller cannot obtain a binary response.
 		return nil, errors.New("GITHUB_AUTH_FAILED: GitHub did not return asset bytes")

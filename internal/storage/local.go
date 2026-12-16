@@ -9,12 +9,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"shiphub/internal/config"
 )
 
-type Local struct{ root string }
+type Local struct {
+	root     string
+	mu       sync.Mutex
+	verified map[string]verifiedFile
+}
 
 func NewLocal(root string) (*Local, error) {
 	root, err := filepath.Abs(root)
