@@ -37,6 +37,7 @@ type Config struct {
 type Policy struct {
 	AutoOSSThresholdMB      int64  `yaml:"auto_oss_threshold_mb" json:"auto_oss_threshold_mb"`
 	DefaultLargeStorage     string `yaml:"default_large_storage" json:"default_large_storage"`
+	DocsStorage             string `yaml:"docs_storage,omitempty" json:"docs_storage,omitempty"`
 	LocalCacheMaxMB         int64  `yaml:"local_cache_max_mb" json:"local_cache_max_mb"`
 	DownloadRateLimitPerMin int    `yaml:"download_rate_limit_per_min,omitempty" json:"download_rate_limit_per_min,omitempty"`
 	DownloadBurstPerHour    int    `yaml:"download_burst_per_hour,omitempty" json:"download_burst_per_hour,omitempty"`
@@ -68,6 +69,7 @@ type Repository struct {
 	Branch        string   `yaml:"branch,omitempty" json:"branch,omitempty"`
 	Private       bool     `yaml:"private" json:"private"`
 	GitHubTokenID string   `yaml:"github_token_id,omitempty" json:"github_token_id,omitempty"`
+	Storage       string   `yaml:"storage,omitempty" json:"storage,omitempty"`
 	DocPaths      []string `yaml:"doc_paths,omitempty" json:"doc_paths,omitempty"`
 }
 
@@ -120,7 +122,7 @@ type MatchRule struct {
 func (a App) Active() bool { return a.Enabled == nil || *a.Enabled }
 
 func (a App) MainRepo() Repository {
-	return Repository{Enabled: a.Active(), Repo: a.Repo, Branch: a.Branch, Private: a.Private, GitHubTokenID: a.GitHubTokenID, DocPaths: a.DocPaths}
+	return Repository{Enabled: a.Active(), Repo: a.Repo, Branch: a.Branch, Private: a.Private, GitHubTokenID: a.GitHubTokenID, Storage: a.Storage, DocPaths: a.DocPaths}
 }
 
 func (c *Config) App(id string) (App, bool) {
@@ -286,6 +288,16 @@ func (c *Config) Validate() error {
 	if name := c.StoragePolicy.DefaultLargeStorage; name != "" {
 		if p := c.StorageProviders[name]; !p.Enabled || p.Type == "local" {
 			return errors.New("storage_policy.default_large_storage: must reference an enabled OSS provider")
+		}
+	}
+	if name := c.StoragePolicy.DocsStorage; name != "" && name != "local" {
+		if p := c.StorageProviders[name]; !p.Enabled || p.Type == "local" {
+			return errors.New("storage_policy.docs_storage: must reference an enabled OSS provider")
+		}
+	}
+	if name := c.GlobalDocs.Storage; name != "" && name != "local" {
+		if p := c.StorageProviders[name]; !p.Enabled || p.Type == "local" {
+			return errors.New("global_docs.storage: must reference an enabled OSS provider")
 		}
 	}
 	if c.GlobalDocs.Enabled {

@@ -1,5 +1,5 @@
 import { ArrowRight, Database, Layers, RefreshCw, Shield } from 'lucide-react';
-import { JobStatus, Pill } from '../components/ui';
+import { JobStatus, Pill, SyncJobProgressBar } from '../components/ui';
 import { formatBytes } from '../lib/utils';
 import type { AppItem, DashboardData, NavView, StoragePolicy } from '../types/shiphub';
 
@@ -65,9 +65,12 @@ export function DashboardView({ data, apps, policy, docsProjects, busy, onNaviga
         </div>
         {data.recent_jobs.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>暂无同步任务</p>}
         {data.recent_jobs.slice(0, 6).map((job) => (
-          <div key={job.id} className="flex flex-wrap items-center gap-2 border-b last:border-0 py-2 text-xs" style={{ borderColor: 'var(--border)' }}>
-            <span className="font-mono">{job.time}</span><Pill mono>{job.target_id}</Pill><Pill>{job.job_type}</Pill>
-            <span className="flex-1">{job.error_message || job.summary || job.trigger_source}</span><JobStatus status={job.status} />
+          <div key={job.id} className="flex flex-col border-b last:border-0 py-2 text-xs" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono">{job.time}</span><Pill mono>{job.target_id}</Pill><Pill>{job.job_type}</Pill>
+              <span className="flex-1 break-all">{job.error_message || job.summary || job.trigger_source}</span><JobStatus status={job.status} />
+            </div>
+            {job.status === 'running' && <SyncJobProgressBar progress={job.progress} />}
           </div>
         ))}
       </div>

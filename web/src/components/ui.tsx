@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
-import { safeImageURL } from '../lib/utils';
-import type { SyncJobItem } from '../types/shiphub';
+import { formatBytes, safeImageURL } from '../lib/utils';
+import type { SyncJobItem, SyncJobProgress } from '../types/shiphub';
 import {
   Disc3,
   MicVocal,
@@ -271,6 +271,46 @@ export function ConfirmDialog({
             {busy ? '处理中…' : confirmText}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function SyncJobProgressBar({ progress }: { progress?: SyncJobProgress }) {
+  if (!progress) return null;
+  const pct = Math.max(0, Math.min(100, progress.percent || 0));
+  const hasBytes = (progress.bytes_total ?? 0) > 0;
+  const hasItems = (progress.total_items ?? 0) > 0;
+  return (
+    <div className="w-full flex flex-col gap-1 pt-1.5 pl-0.5 text-[11px]">
+      <div className="flex items-center gap-2 flex-wrap">
+        <Pill tone="cyan">{progress.stage || '执行中'}</Pill>
+        {progress.current_item && (
+          <span className="font-mono truncate max-w-[340px]" title={progress.current_item} style={{ color: 'var(--text-primary)' }}>
+            {progress.current_item}
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-2.5 font-mono" style={{ color: 'var(--text-muted)' }}>
+          {hasItems && <span>产物 {progress.done_items ?? 0}/{progress.total_items}</span>}
+          {hasBytes && (
+            <span>
+              {formatBytes(progress.bytes_done ?? 0)} / {formatBytes(progress.bytes_total ?? 0)}
+            </span>
+          )}
+          {(progress.speed_bps ?? 0) > 0 && (
+            <span style={{ color: 'var(--cyan)' }}>{formatBytes(progress.speed_bps ?? 0)}/s</span>
+          )}
+          {(hasBytes || hasItems || pct > 0) && <strong style={{ color: 'var(--text-primary)' }}>{pct}%</strong>}
+        </div>
+      </div>
+      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>
+        <div
+          className="h-full rounded-full transition-all duration-300"
+          style={{
+            width: `${hasBytes || hasItems || pct > 0 ? Math.max(3, pct) : 25}%`,
+            background: 'linear-gradient(90deg, #6366f1, #06b6d4)',
+          }}
+        />
       </div>
     </div>
   );

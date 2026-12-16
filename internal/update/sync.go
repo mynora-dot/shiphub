@@ -17,6 +17,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"shiphub/internal/config"
 	"shiphub/internal/github"
+	"shiphub/internal/scheduler"
 	"shiphub/internal/storage"
 )
 
@@ -45,6 +46,7 @@ func (s *Service) Sync(ctx context.Context, cfg *config.Config, app config.App, 
 		}
 	}
 	// The full release list also supplies a fallback when a retained release is removed.
+	scheduler.ReportProgress(ctx, scheduler.Progress{Stage: "拉取 Release 列表", CurrentItem: app.Repo})
 	full := releaseID == 0 || app.KeepLatestOnly
 	var releases []github.Release
 	if !full {
@@ -202,7 +204,11 @@ func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *
 			}
 		}
 	}
-	var assets []releaseAsset
+	type candidateAsset struct {
+		upstream github.Asset
+		platform github.PlatformAsset
+	}
+	var matched []candidateAsset
 	for _, upstream := range r.Assets {
 		platform, ok := github.ParseAsset(upstream.Name, app.AssetMatchRules)
 		if !ok || upstream.ID <= 0 || upstream.Size <= 0 || !storage.ValidKey(upstream.Name) || strings.Contains(upstream.Name, "/") ||
@@ -210,6 +216,12 @@ func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *
 			(len(app.Platforms) != 0 && !slices.Contains(app.Platforms, platform.Platform)) {
 			continue
 		}
+		matched = append(matched, candidateAsset{upstream: upstream, platform: platform})
+	}
+	totalAssets := len(matched)
+	var assets []releaseAsset
+	for idx, entry := range matched {
+		upstream, platform := entry.upstream, entry.platform
 		asset := releaseAsset{Asset: upstream, PlatformAsset: platform, Signature: signatures[upstream.Name], Status: "pending"}
 		if asset.ContentType == "" {
 			asset.ContentType = "application/octet-stream"
@@ -228,7 +240,7 @@ func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *
 		if err == nil {
 			asset.ProviderRevision = storage.Fingerprint(cfg.StorageProviders[asset.Provider])
 			asset.Key = path.Join("releases", app.ID, r.Tag, asset.Revision[:24], upstream.Name)
-			err = s.prepareAsset(ctx, cfg, local, app, r, &asset, missingSignature[upstream.Name])
+			err = s.prepareAsset(ctx, cfg, local, app, r, &asset, missingSignature[upstream.Name], idx, totalAssets)
 		}
 		if err != nil {
 			// Upstream metadata alone is not proof of a usable copy. Only a
@@ -243,11 +255,24 @@ func (s *Service) releaseAssets(ctx context.Context, cfg *config.Config, local *
 			}
 		}
 		assets = append(assets, asset)
+		scheduler.ReportProgress(ctx, scheduler.Progress{
+			Stage:       "同步产物",
+			CurrentItem: r.Tag + " / " + upstream.Name,
+			DoneItems:   idx + 1,
+			TotalItems:  totalAssets,
+		})
 	}
 	return assets, report
 }
 
-func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *storage.Local, app config.App, r github.Release, a *releaseAsset, signatureReadFailed bool) error {
+func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *storage.Local, app config.App, r github.Release, a *releaseAsset, signatureReadFailed bool, idx, total int) error {
+	itemLabel := r.Tag + " / " + a.Name
+	scheduler.ReportProgress(ctx, scheduler.Progress{
+		Stage:       "校验产物",
+		CurrentItem: itemLabel,
+		DoneItems:   idx,
+		TotalItems:  total,
+	})
 	var status, provider, providerRevision, priorSignature, priorKey string
 	var prior storage.Digests
 	err := s.DB.Read.QueryRowContext(ctx, `SELECT ra.sha256,ra.sha512,ra.sync_status,ra.storage_provider,ra.provider_revision,ra.signature,ra.object_key
@@ -271,7 +296,11 @@ func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *s
 		a.Digests.SHA256 = prior.SHA256
 	}
 	hashes, err := local.Stage(ctx, a.Key, a.Size, a.Digests.SHA256, func(ctx context.Context) (io.ReadCloser, error) {
-		return s.GitHub.OpenAsset(ctx, app.Repo, a.ID)
+		rc, openErr := s.GitHub.OpenAsset(ctx, app.Repo, a.ID)
+		if openErr != nil {
+			return nil, openErr
+		}
+		return scheduler.WrapReadCloser(ctx, rc, "下载产物", itemLabel, idx, total, a.Size), nil
 	})
 	if err != nil {
 		return err
@@ -287,7 +316,8 @@ func (s *Service) prepareAsset(ctx context.Context, cfg *config.Config, local *s
 			a.Digests = storage.Digests{}
 			return err
 		}
-		err = destination.PutObject(ctx, a.Key, f, a.Size, a.ContentType)
+		body := scheduler.WrapFile(ctx, f, "上传至 "+a.Provider, itemLabel, idx, total, a.Size)
+		err = destination.PutObject(ctx, a.Key, body, a.Size, a.ContentType)
 		f.Close()
 		if err != nil {
 			return err

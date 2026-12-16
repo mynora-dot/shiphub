@@ -35,6 +35,7 @@ export interface TOTPSetup {
 export interface StoragePolicy {
   auto_oss_threshold_mb: number;
   default_large_storage: string;
+  docs_storage?: string;
   local_cache_max_mb: number;
   download_rate_limit_per_min?: number;
   download_burst_per_hour?: number;
@@ -266,6 +267,8 @@ export interface DocFileRef {
   project_id: string;
   path: string;
   title: string;
+  storage_provider?: string;
+  object_key?: string;
   updated_at?: string;
   snippet?: string;
 }
@@ -275,6 +278,9 @@ export interface DocFileItem {
   path: string;
   title: string;
   commit_sha: string;
+  storage_provider?: string;
+  object_key?: string;
+  oss_url?: string;
   updated_at: string;
   lines: string[];
 }
@@ -285,12 +291,25 @@ export interface DocProject {
   repo: string;
   description: string;
   platforms: Platform[] | null;
+  storage?: string;
   doc_count: number;
   last_synced_at?: string | null;
-  files?: { path: string; title: string; line_count: number; updated_at: string }[];
+  files?: { path: string; title: string; line_count: number; storage_provider?: string; object_key?: string; updated_at: string }[];
 }
 
 export type JobType = 'release' | 'store_assets' | 'docs' | 'full';
+
+export interface SyncJobProgress {
+  stage: string;
+  current_item?: string;
+  done_items?: number;
+  total_items?: number;
+  bytes_done?: number;
+  bytes_total?: number;
+  percent: number;
+  speed_bps?: number;
+  updated_at: string;
+}
 
 export interface SyncJobItem {
   id: number;
@@ -301,6 +320,7 @@ export interface SyncJobItem {
   summary: string;
   status: 'queued' | 'running' | 'success' | 'failed';
   error_message?: string;
+  progress?: SyncJobProgress;
 }
 
 export interface WebhookReceipt {
@@ -348,6 +368,43 @@ export interface StoreFilters {
   category?: StoreCategory;
   app_version?: string;
   q?: string;
+}
+
+export interface SharedAssetsRepoConfig {
+  enabled: boolean;
+  repo: string;
+  branch?: string;
+  private: boolean;
+  github_token_id?: string;
+}
+
+export interface SharedAssetPublishResult {
+  asset: {
+    id: string;
+    name: string;
+    category: StoreCategory;
+    version: string;
+    scope: 'shared';
+    app_id: '*';
+    file_name: string;
+    size_bytes: number;
+    sha256: string;
+    target_path: string;
+  };
+  git: {
+    ok: boolean;
+    repo: string;
+    branch: string;
+    commit_sha: string;
+    html_url: string;
+    paths: string[];
+  };
+  sync: {
+    enqueued: boolean;
+    job_ids: number[];
+    target: string;
+    error?: string;
+  };
 }
 
 export interface ConfigYAML {

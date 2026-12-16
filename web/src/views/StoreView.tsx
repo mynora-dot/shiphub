@@ -1,28 +1,47 @@
-import { useState } from 'react';
-import { Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookOpen, GitBranch, RefreshCw, Upload } from 'lucide-react';
 import { ItemIcon, Pagination, Pill } from '../components/ui';
-import type { AppItem, Page, StoreAssetItem, StoreCategory, StoreFilters, StoreScope } from '../types/shiphub';
+import type { AppItem, Page, SharedAssetsRepoConfig, StoreAssetItem, StoreCategory, StoreFilters, StoreScope } from '../types/shiphub';
 
-export function StoreView({ apps, assets, filters, busy, onFilters, onPage, onSelectAsset, onOpenPublish, onRebuildIndex }: {
+export function StoreView({
+  apps, assets, sharedRepo, filters, busy,
+  onFilters, onPage, onSelectAsset, onOpenSharedRepo, onOpenPublishShared, onOpenPublish, onRebuildIndex,
+}: {
   apps: AppItem[];
   assets?: Page<StoreAssetItem>;
+  sharedRepo?: SharedAssetsRepoConfig;
   filters: StoreFilters;
   busy: boolean;
   onFilters: (filters: StoreFilters) => void;
   onPage: (page: number) => void;
   onSelectAsset: (asset: StoreAssetItem) => void;
+  onOpenSharedRepo: () => void;
+  onOpenPublishShared: () => void;
   onOpenPublish: () => void;
   onRebuildIndex: () => void;
 }) {
   const [draft, setDraft] = useState(filters);
   const items = assets?.items;
 
+  useEffect(() => {
+    setDraft(filters);
+  }, [filters]);
+
   return <div className="flex flex-col gap-3.5">
     <div className="sh-card flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <strong className="text-sm">资源索引</strong>
-        <div className="flex items-center gap-2">
-          <button className="sh-btn sh-btn-sm" onClick={onOpenPublish}><Plus size={13} /> GitOps 发布指南</button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <strong className="text-sm">资源索引</strong>
+          {sharedRepo?.enabled && sharedRepo.repo ? (
+            <Pill tone="cyan" mono>共享仓：{sharedRepo.repo}{sharedRepo.branch ? `@${sharedRepo.branch}` : ''}</Pill>
+          ) : (
+            <Pill tone="muted">共享资源仓未启用</Pill>
+          )}
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button className="sh-btn sh-btn-sm" onClick={onOpenSharedRepo}><GitBranch size={13} /> 配置共享资源仓</button>
+          <button className="sh-btn sh-btn-primary sh-btn-sm" onClick={onOpenPublishShared}><Upload size={13} /> 新增跨应用资源</button>
+          <button className="sh-btn sh-btn-sm" onClick={onOpenPublish}><BookOpen size={13} /> GitOps 发布指南</button>
           <button className="sh-btn sh-btn-sm" disabled={busy} onClick={onRebuildIndex}><RefreshCw size={13} /> 重建索引</button>
         </div>
       </div>

@@ -34,6 +34,7 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
   const [thresholdInput, setThresholdInput] = useState<string>();
   const [cacheLimitInput, setCacheLimitInput] = useState<string>();
   const [fallbackInput, setFallbackInput] = useState<string>();
+  const [docsStorageInput, setDocsStorageInput] = useState<string>();
   const [rateMinInput, setRateMinInput] = useState<string>();
   const [rateHourInput, setRateHourInput] = useState<string>();
   const [maxTTLInput, setMaxTTLInput] = useState<string>();
@@ -43,8 +44,9 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
     title: string; description: string; confirmText: string; danger?: boolean; action: () => Promise<void> | void;
   } | null>(null);
   const fallback = fallbackInput ?? policy.default_large_storage;
+  const docsStorage = docsStorageInput ?? (policy.docs_storage ?? '');
   const dirty = thresholdInput !== undefined || cacheLimitInput !== undefined || fallbackInput !== undefined ||
-    rateMinInput !== undefined || rateHourInput !== undefined || maxTTLInput !== undefined;
+    docsStorageInput !== undefined || rateMinInput !== undefined || rateHourInput !== undefined || maxTTLInput !== undefined;
   const simApp = apps.find((app) => app.id === simAppId) ?? apps[0];
   const threshold = simApp?.auto_oss_threshold_mb ?? Number(thresholdInput ?? policy.auto_oss_threshold_mb);
   const routedToOSS = simApp?.storage === 'local' && threshold > 0 && simSize > threshold && !!fallback;
@@ -59,18 +61,20 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
           if (thresholdInput !== undefined) patch.auto_oss_threshold_mb = Number(thresholdInput);
           if (cacheLimitInput !== undefined) patch.local_cache_max_mb = Number(cacheLimitInput);
           if (fallbackInput !== undefined) patch.default_large_storage = fallbackInput;
+          if (docsStorageInput !== undefined) patch.docs_storage = docsStorageInput;
           if (rateMinInput !== undefined) patch.download_rate_limit_per_min = Number(rateMinInput);
           if (rateHourInput !== undefined) patch.download_burst_per_hour = Number(rateHourInput);
           if (maxTTLInput !== undefined) patch.max_sign_ttl_seconds = Number(maxTTLInput);
           setPendingConfirm({
             title: '确认修改全局存储分流与安全下载策略？',
-            description: '修改后会立即回写 apps.yaml 并热重载分流阈值、兜底驱动、本地缓存上限与防刷限流策略。',
+            description: '修改后会立即回写 apps.yaml 并热重载分流阈值、兜底驱动、文档存储驱动、本地缓存上限与防刷限流策略。',
             confirmText: '确认保存策略',
             action: async () => {
               if (await onUpdatePolicy(patch)) {
                 setThresholdInput(undefined);
                 setCacheLimitInput(undefined);
                 setFallbackInput(undefined);
+                setDocsStorageInput(undefined);
                 setRateMinInput(undefined);
                 setRateHourInput(undefined);
                 setMaxTTLInput(undefined);
@@ -82,7 +86,7 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
             <div className="font-semibold text-sm">全局双层分流策略</div>
             <button type="button" className="sh-btn sh-btn-sm" onClick={onAddProvider}><Plus size={13} /> 新增 OSS 驱动</button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <label className="flex flex-col gap-1.5">大包阈值 (MB)
               <input className="sh-input font-mono" type="number" min={0} required value={thresholdInput ?? policy.auto_oss_threshold_mb}
                 onChange={(e) => setThresholdInput(e.target.value)} />
@@ -90,6 +94,12 @@ export function StorageView({ apps, policy, providers, cacheFiles, cacheBytes, b
             <label className="flex flex-col gap-1.5">默认大包兜底驱动
               <select className="sh-select" value={fallback} onChange={(e) => setFallbackInput(e.target.value)}>
                 <option value="">不启用 OSS 兜底</option>
+                {providers.filter((p) => p.type !== 'local' && p.enabled).map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1.5">文档与 MCP 存储驱动
+              <select className="sh-select" value={docsStorage} onChange={(e) => setDocsStorageInput(e.target.value)}>
+                <option value="">跟随应用存储 / 仅本地</option>
                 {providers.filter((p) => p.type !== 'local' && p.enabled).map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}
               </select>
             </label>

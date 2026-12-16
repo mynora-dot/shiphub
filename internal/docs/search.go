@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"html"
+	"io"
+	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"shiphub/internal/config"
+	"shiphub/internal/storage"
 )
 
 type Hit struct {
@@ -78,6 +81,7 @@ type Document struct {
 	File
 	Repo          string   `json:"repo"`
 	Commit        string   `json:"commit_sha"`
+	OSSURL        string   `json:"oss_url,omitempty"`
 	Metadata      Metadata `json:"metadata"`
 	Content       string   `json:"content"`
 	Lines         []string `json:"lines"`
@@ -88,22 +92,44 @@ type Document struct {
 	TruncatedLine bool     `json:"truncated_line,omitempty"`
 }
 
-func (s *Service) Read(ctx context.Context, id, path string, start, end int, limited bool) (Document, error) {
+func (s *Service) Read(ctx context.Context, id, docPath string, start, end int, limited bool) (Document, error) {
 	p, ok := s.project(id)
 	if !ok {
 		return Document{}, sql.ErrNoRows
 	}
-	if !config.Path(path) || start < 0 || end < 0 || (end != 0 && end < start) {
+	if !config.Path(docPath) || start < 0 || end < 0 || (end != 0 && end < start) {
 		return Document{}, ErrInvalid
 	}
 	out := Document{Project: id, Repo: p.Repo}
 	var raw, meta string
 	var updated time.Time
-	err := s.DB.Read.QueryRowContext(ctx, `SELECT path,title,content,commit_sha,metadata_json,updated_at FROM docs_files
-		WHERE project_id=? AND repo=? COLLATE NOCASE AND path=?`, id, p.Repo, path).
-		Scan(&out.Path, &out.Title, &raw, &out.Commit, &meta, &updated)
+	err := s.DB.Read.QueryRowContext(ctx, `SELECT path,title,content,commit_sha,metadata_json,storage_provider,object_key,updated_at FROM docs_files
+		WHERE project_id=? AND repo=? COLLATE NOCASE AND path=?`, id, p.Repo, docPath).
+		Scan(&out.Path, &out.Title, &raw, &out.Commit, &meta, &out.StorageProvider, &out.ObjectKey, &updated)
 	if err != nil {
 		return Document{}, err
+	}
+	if out.StorageProvider != "" && out.StorageProvider != "local" && out.ObjectKey != "" && s.Storage != nil {
+		cfg := s.Config()
+		if prov, pErr := s.Storage.Get(cfg, out.StorageProvider); pErr == nil {
+			if raw == "" {
+				if rr, ok := prov.(storage.RemoteReader); ok {
+					if rc, oErr := rr.OpenObject(ctx, out.ObjectKey); oErr == nil {
+						if body, rErr := io.ReadAll(io.LimitReader(rc, MaxDocument)); rErr == nil {
+							raw = string(body)
+						}
+						rc.Close()
+					}
+				}
+			}
+			var maxTTL time.Duration
+			if cfg.StoragePolicy.MaxSignTTLSeconds > 0 {
+				maxTTL = time.Duration(cfg.StoragePolicy.MaxSignTTLSeconds) * time.Second
+			}
+			if signedURL, uErr := prov.PresignGetURL(ctx, out.ObjectKey, path.Base(out.Path), maxTTL); uErr == nil {
+				out.OSSURL = signedURL
+			}
+		}
 	}
 	if err := json.Unmarshal([]byte(meta), &out.Metadata); err != nil {
 		return Document{}, err

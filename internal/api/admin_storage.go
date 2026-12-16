@@ -175,6 +175,14 @@ func (s *Server) deleteStorageProvider(c *gin.Context) {
 		invalid(c, "storage provider is set as default_large_storage")
 		return
 	}
+	if cfg.StoragePolicy.DocsStorage == id {
+		invalid(c, "storage provider is set as docs_storage")
+		return
+	}
+	if cfg.GlobalDocs.Storage == id {
+		invalid(c, "storage provider is currently used by global_docs")
+		return
+	}
 	for _, app := range cfg.Apps {
 		if app.Storage == id {
 			invalid(c, "storage provider is currently used by app "+app.ID)

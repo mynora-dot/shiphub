@@ -146,3 +146,170 @@ mark {
   border-radius: 3px;
   padding: 0 2px;
 }
+
+/* Markdown document typography */
+.sh-md {
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.72;
+  word-break: break-word;
+}
+
+.sh-md-h1 {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 0.2rem 0 0.85rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sh-md-h2 {
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 1.4rem 0 0.65rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.sh-md-h3 {
+  font-size: 1.02rem;
+  font-weight: 600;
+  margin: 1.15rem 0 0.45rem;
+}
+
+.sh-md-h4,
+.sh-md-h5,
+.sh-md-h6 {
+  font-size: 0.92rem;
+  font-weight: 600;
+  margin: 0.95rem 0 0.35rem;
+  color: var(--text-muted);
+}
+
+.sh-md-p {
+  margin: 0.55rem 0;
+}
+
+.sh-md-ul,
+.sh-md-ol {
+  margin: 0.5rem 0 0.75rem;
+  padding-left: 1.4rem;
+}
+
+.sh-md-ul {
+  list-style: disc;
+}
+
+.sh-md-ol {
+  list-style: decimal;
+}
+
+.sh-md-ul li,
+.sh-md-ol li {
+  margin: 0.25rem 0;
+}
+
+.sh-md-hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.1rem 0;
+}
+
+.sh-md-link {
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.sh-md-link:hover {
+  color: var(--accent-hover);
+}
+
+.sh-md-inline-code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--cyan);
+}
+
+.sh-md-quote {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-input);
+  border-radius: 0 8px 8px 0;
+  color: var(--text-muted);
+}
+
+.sh-md-codeblock {
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-input);
+}
+
+.sh-md-codebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.sh-md-pre {
+  margin: 0;
+  padding: 11px 13px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.sh-md-table-wrap {
+  margin: 0.85rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.sh-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.sh-md-table th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.sh-md-table td {
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.sh-md-table tbody tr:nth-child(even) {
+  background: rgba(148, 163, 184, 0.035);
+}
+
+.sh-md-table tbody tr:hover {
+  background: var(--bg-hover);
+}
+
+.sh-md-table tbody tr:last-child td {
+  border-bottom: 0;
+}

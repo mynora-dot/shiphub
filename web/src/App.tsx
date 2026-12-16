@@ -4,7 +4,7 @@ import { ApiError, apiClient, errorText, sessionExpiredEvent } from './api/clien
 import { useResource } from './api/useResource';
 import {
   AppFormDrawer, AppReleasesDrawer, AssetDetailDrawer, CrashDetailDrawer, DocSourcesDrawer, McpConfigDrawer, McpSandboxDrawer,
-  ParserTestDrawer, ProviderFormDrawer, StorePublishDrawer, UpdateSimulatorDrawer,
+  ParserTestDrawer, ProviderFormDrawer, SharedAssetPublishDrawer, SharedRepoDrawer, StorePublishDrawer, UpdateSimulatorDrawer,
 } from './components/Drawers';
 import { Pill, ResourceNotice } from './components/ui';
 import { LoginForm } from './components/LoginForm';
@@ -48,7 +48,7 @@ const expiredPrompt = '会话已失效，请重新登录。';
 type ActiveModal =
   | { type: 'app_form'; editing: AppItem | null }
   | { type: 'app_releases'; appId: string }
-  | { type: 'update_sim' | 'parser_test' | 'store_publish' | 'mcp_config' | 'mcp_sandbox' | 'doc_sources' }
+  | { type: 'update_sim' | 'parser_test' | 'store_publish' | 'shared_repo' | 'shared_asset_publish' | 'mcp_config' | 'mcp_sandbox' | 'doc_sources' }
   | { type: 'asset_detail'; asset: StoreAssetItem }
   | { type: 'provider_form'; editing: StorageProviderItem | null }
   | { type: 'crash_detail'; crash: CrashReportItem };
@@ -167,6 +167,7 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
   const appsResource = useResource('live', apiClient.apps);
   const storage = useResource('live', apiClient.storage);
   const tokensResource = useResource('live', apiClient.githubTokens);
+  const sharedRepoResource = useResource('live', apiClient.sharedRepo);
   const docs = useResource('live', apiClient.projects);
   const yaml = useResource('live', apiClient.configYAML);
   const loadMonitor = useCallback((signal: AbortSignal) => apiClient.systemMonitor(monitorDays, signal), [monitorDays]);
@@ -202,15 +203,21 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
   const lastSuccess = useRef<string | undefined>(undefined);
   const jobVersion = jobs.data?.items.filter((job) => job.status === 'success').map((job) => job.id).join(',');
 
+  const hasActiveJobs = Boolean(
+    jobs.data?.items.some((j) => j.status === 'running' || j.status === 'queued')
+    || dashboard.data?.recent_jobs.some((j) => j.status === 'running' || j.status === 'queued'),
+  );
+
   useEffect(() => {
+    const intervalMs = hasActiveJobs && (view === 'dashboard' || view === 'system') ? 1500 : 10000;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       reloadJobs();
       if (view === 'dashboard' || view === 'system') reloadDashboard();
       if (view === 'monitor' && monitorAutoRefresh) reloadMonitor();
-    }, 10000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [view, monitorAutoRefresh, reloadDashboard, reloadJobs, reloadMonitor]);
+  }, [view, hasActiveJobs, monitorAutoRefresh, reloadDashboard, reloadJobs, reloadMonitor]);
 
   useEffect(() => {
     if (jobsPage !== 1 || jobVersion === undefined) return;
@@ -241,7 +248,7 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
   }
 
   function refreshConfig() {
-    reloadApps(); reloadDocs(); reloadJobs(); reloadDashboard(); yaml.reload(); reloadMonitor();
+    reloadApps(); reloadDocs(); reloadJobs(); reloadDashboard(); yaml.reload(); reloadMonitor(); sharedRepoResource.reload();
   }
 
   function navigate(next: NavView) {
@@ -380,9 +387,12 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
           onAddApp={() => setModal({ type: 'app_form', editing: null })} onEditApp={(app) => setModal({ type: 'app_form', editing: app })}
           onOpenReleases={(app) => setModal({ type: 'app_releases', appId: app.id })} onOpenUpdateSim={() => setModal({ type: 'update_sim' })}
           onOpenParserTest={() => setModal({ type: 'parser_test' })} />}
-        {view === 'store' && <StoreView apps={apps} assets={store.data} filters={storeFilters} busy={busy}
+        {view === 'store' && <StoreView apps={apps} assets={store.data} sharedRepo={sharedRepoResource.data} filters={storeFilters} busy={busy}
           onFilters={(filters) => { setStoreFilters(filters); setStorePage(1); }} onPage={setStorePage}
-          onSelectAsset={(asset) => setModal({ type: 'asset_detail', asset })} onOpenPublish={() => setModal({ type: 'store_publish' })}
+          onSelectAsset={(asset) => setModal({ type: 'asset_detail', asset })}
+          onOpenSharedRepo={() => setModal({ type: 'shared_repo' })}
+          onOpenPublishShared={() => setModal({ type: 'shared_asset_publish' })}
+          onOpenPublish={() => setModal({ type: 'store_publish' })}
           onRebuildIndex={() => void sync('all', 'store_assets')} />}
         {view === 'storage' && policy && <StorageView apps={apps} policy={policy} providers={providers} cacheFiles={cacheFiles} cacheBytes={cacheBytes} busy={busy} testingId={testingProvider}
           onUpdatePolicy={(patch: Partial<StoragePolicy>) => perform(async () => {
@@ -464,7 +474,38 @@ function Console({ profile, onProfileChange, theme, onTheme, onLogout }: {
     {modal?.type === 'update_sim' && <UpdateSimulatorDrawer apps={apps} onClose={close} />}
     {modal?.type === 'parser_test' && <ParserTestDrawer onClose={close} />}
     {modal?.type === 'asset_detail' && <AssetDetailDrawer asset={modal.asset} onClose={close} onCopy={copy} />}
-    {modal?.type === 'store_publish' && <StorePublishDrawer apps={apps} onClose={close} onSync={(target) => void sync(target, 'store_assets')} />}
+    {modal?.type === 'store_publish' && <StorePublishDrawer apps={apps} sharedRepo={sharedRepoResource.data} onClose={close} onSync={(target) => void sync(target, 'store_assets')} />}
+    {modal?.type === 'shared_repo' && <SharedRepoDrawer
+      config={sharedRepoResource.data}
+      githubTokens={githubTokens}
+      envFallbackSet={envFallbackSet}
+      onClose={close}
+      onSave={async (next) => {
+        await apiClient.saveSharedRepo(next);
+        refreshConfig();
+        tokensResource.reload();
+        notify(next.enabled ? `已保存共享资源仓 ${next.repo}` : '已停用跨应用共享资源仓');
+        close();
+      }}
+    />}
+    {modal?.type === 'shared_asset_publish' && <SharedAssetPublishDrawer
+      sharedRepo={sharedRepoResource.data}
+      githubTokens={githubTokens}
+      envFallbackSet={envFallbackSet}
+      providers={providers}
+      onClose={close}
+      onOpenSharedRepo={() => setModal({ type: 'shared_repo' })}
+      onIndexed={() => {
+        reloadStore();
+        reloadJobs();
+      }}
+      onViewSharedAssets={() => {
+        setStoreFilters({ scope: 'shared' });
+        setStorePage(1);
+        reloadStore();
+        close();
+      }}
+    />}
     {modal?.type === 'provider_form' && <ProviderFormDrawer editing={modal.editing} providers={providers} onClose={close}
       onSave={async (provider) => {
         await apiClient.storageProvider(provider); storage.reload(); yaml.reload(); reloadDashboard(); reloadMonitor();

@@ -11,6 +11,7 @@ import (
 	"shiphub/internal/config"
 	"shiphub/internal/db"
 	"shiphub/internal/github"
+	"shiphub/internal/storage"
 )
 
 const MaxDocument = 2 << 20
@@ -18,9 +19,10 @@ const MaxDocument = 2 << 20
 var ErrInvalid = errors.New("invalid document request")
 
 type Service struct {
-	DB     *db.DB
-	Config func() *config.Config
-	GitHub *github.Client
+	DB      *db.DB
+	Config  func() *config.Config
+	GitHub  *github.Client
+	Storage *storage.Manager
 }
 
 type Project struct {
@@ -44,10 +46,29 @@ type Node struct {
 }
 
 type File struct {
-	Path      string    `json:"path"`
-	Title     string    `json:"title"`
-	LineCount int       `json:"line_count"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Path            string    `json:"path"`
+	Title           string    `json:"title"`
+	LineCount       int       `json:"line_count"`
+	StorageProvider string    `json:"storage_provider,omitempty"`
+	ObjectKey       string    `json:"object_key,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func (s *Service) resolveStorage(cfg *config.Config, source config.Repository) string {
+	if cfg == nil {
+		return "local"
+	}
+	if name := cfg.StoragePolicy.DocsStorage; name != "" && name != "local" {
+		if p, ok := cfg.StorageProviders[name]; ok && p.Enabled && p.Type != "local" {
+			return name
+		}
+	}
+	if name := source.Storage; name != "" && name != "local" {
+		if p, ok := cfg.StorageProviders[name]; ok && p.Enabled && p.Type != "local" {
+			return name
+		}
+	}
+	return "local"
 }
 
 func (s *Service) sources() []Project {
@@ -55,12 +76,12 @@ func (s *Service) sources() []Project {
 	out := make([]Project, 0, len(cfg.Apps)+1)
 	if cfg.GlobalDocs.Enabled {
 		out = append(out, Project{ID: "global", Name: "Global", Repo: cfg.GlobalDocs.Repo,
-			Description: "Shared development documents", Platforms: []string{}})
+			Description: "Shared development documents", Platforms: []string{}, Storage: s.resolveStorage(cfg, cfg.GlobalDocs)})
 	}
 	for _, a := range cfg.Apps {
 		if a.Active() && a.Modules.Docs {
 			out = append(out, Project{ID: a.ID, Name: a.Name, Repo: a.Repo, Description: a.Description,
-				Platforms: a.Platforms, Storage: a.Storage})
+				Platforms: a.Platforms, Storage: s.resolveStorage(cfg, a.MainRepo())})
 		}
 	}
 	return out
@@ -181,7 +202,7 @@ func (s *Service) populate(ctx context.Context, p *Project, files bool) error {
 	if !files {
 		return nil
 	}
-	rows, err := s.DB.Read.QueryContext(ctx, `SELECT path,title,line_count,updated_at FROM docs_files
+	rows, err := s.DB.Read.QueryContext(ctx, `SELECT path,title,line_count,storage_provider,object_key,updated_at FROM docs_files
 		WHERE project_id=? AND repo=? COLLATE NOCASE ORDER BY path`, p.ID, p.Repo)
 	if err != nil {
 		return err
@@ -190,7 +211,7 @@ func (s *Service) populate(ctx context.Context, p *Project, files bool) error {
 	p.Files = []File{}
 	for rows.Next() {
 		var f File
-		if err := rows.Scan(&f.Path, &f.Title, &f.LineCount, &f.UpdatedAt); err != nil {
+		if err := rows.Scan(&f.Path, &f.Title, &f.LineCount, &f.StorageProvider, &f.ObjectKey, &f.UpdatedAt); err != nil {
 			return err
 		}
 		p.Files = append(p.Files, f)

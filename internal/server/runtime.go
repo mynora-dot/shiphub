@@ -124,7 +124,7 @@ func Open(parent context.Context, env config.Env, log *slog.Logger, gh *github.C
 		Signer:          token.New(env.HMACSecret, nil), Metrics: r.metrics, PublicURL: env.PublicURL, Context: ctx,
 		ResolveToken: func(c context.Context, tokenID string) (string, error) { return r.resolveToken(c, env, tokenID) },
 		Retry:        func(id string) { r.enqueue(ctx, api.Tasks(cfg.Get(), id, "release", "cron")) }}
-	r.docs = &docs.Service{DB: database, Config: cfg.Get, GitHub: gh}
+	r.docs = &docs.Service{DB: database, Config: cfg.Get, GitHub: gh, Storage: stores}
 	r.store = &store.Service{DB: database, Config: cfg.Get, GitHub: gh, Storage: stores, PublicURL: env.PublicURL, Link: r.updates.Link}
 	r.updates.StoreDownload = r.store.Download
 	mcpServer := &mcp.Server{Docs: r.docs, Token: func() string { return env.MCPToken }, PublicURL: env.PublicURL, Dev: env.Dev, Context: ctx}
@@ -221,8 +221,16 @@ func (r *Runtime) configChanged(ctx context.Context, before, after *config.Confi
 			tasks = append(tasks, scheduler.Task{Target: app.ID, Kind: "release", Trigger: "config_add"})
 		}
 	}
-	if after.GlobalDocs.Enabled && !reflect.DeepEqual(before.GlobalDocs, after.GlobalDocs) {
+	docsPolicyChanged := before.StoragePolicy.DocsStorage != after.StoragePolicy.DocsStorage
+	if after.GlobalDocs.Enabled && (docsPolicyChanged || !reflect.DeepEqual(before.GlobalDocs, after.GlobalDocs)) {
 		tasks = append(tasks, scheduler.Task{Target: "global", Kind: "docs", Trigger: "config_add"})
+	}
+	if docsPolicyChanged {
+		for _, app := range after.Apps {
+			if app.Active() && app.Modules.Docs {
+				tasks = append(tasks, scheduler.Task{Target: app.ID, Kind: "docs", Trigger: "config_add"})
+			}
+		}
 	}
 	if after.SharedAssetsRepo.Enabled && (policyChanged || !reflect.DeepEqual(before.SharedAssetsRepo, after.SharedAssetsRepo)) {
 		tasks = append(tasks, scheduler.Task{Target: "shared_assets", Kind: "store_assets", Trigger: "config_add"})
@@ -314,6 +322,7 @@ func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task)
 			if err != nil {
 				return "", err
 			}
+			scheduler.ReportProgress(ctx, scheduler.Progress{Stage: "同步全局文档", CurrentItem: cfg.GlobalDocs.Repo})
 			return r.docs.Sync(tctx, task.Target, cfg.GlobalDocs)
 		}
 		return "global docs disabled or source changed", nil
@@ -325,6 +334,7 @@ func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task)
 			if err != nil {
 				return "", err
 			}
+			scheduler.ReportProgress(ctx, scheduler.Progress{Stage: "同步共享商店资源", CurrentItem: source.Repo})
 			return r.store.Sync(tctx, cfg, "shared", source, config.App{})
 		}
 		return "shared asset registry disabled or source changed", nil
@@ -349,6 +359,7 @@ func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task)
 		add(r.updates.Sync(appCtx, cfg, app, task.ReleaseID, task.Action))
 	}
 	if ctx.Err() == nil && (task.Kind == "full" || task.Kind == "docs") && app.Modules.Docs && matches(app.Repo) {
+		scheduler.ReportProgress(ctx, scheduler.Progress{Stage: "同步文档", CurrentItem: app.Repo})
 		summary, err := r.docs.Sync(appCtx, app.ID, app.MainRepo())
 		add(summary, err)
 		if err == nil {
@@ -357,6 +368,7 @@ func (r *Runtime) sync(ctx context.Context, env config.Env, task scheduler.Task)
 		}
 	}
 	if ctx.Err() == nil && (task.Kind == "full" || task.Kind == "store_assets") && app.Modules.Store && app.AssetsRepo != "" && matches(app.AssetsRepo) {
+		scheduler.ReportProgress(ctx, scheduler.Progress{Stage: "同步商店资源", CurrentItem: app.AssetsRepo})
 		add(r.store.Sync(appCtx, cfg, app.ID, config.Repository{
 			Enabled: true, Repo: app.AssetsRepo, Branch: app.AssetsBranch, Private: app.Private, GitHubTokenID: app.GitHubTokenID,
 		}, app))

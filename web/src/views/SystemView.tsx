@@ -1,6 +1,6 @@
 import { Copy, CheckCircle2, RefreshCw, Database } from 'lucide-react';
 import { AccountSecurity } from '../components/AccountSecurity';
-import { JobStatus, Pagination, Pill } from '../components/ui';
+import { JobStatus, Pagination, Pill, SyncJobProgressBar } from '../components/ui';
 import { formatTime } from '../lib/utils';
 import type { AdminProfile, BackupSnapshot, ConfigYAML, JobType, Page, SyncJobItem, WebhookReceipt } from '../types/shiphub';
 
@@ -67,9 +67,12 @@ export function SystemView({ config, profile, onProfileChange, backups, jobs, we
         </div>
         {jobs && <>
           {jobs.items.length === 0 && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>暂无同步任务</p>}
-          {jobs.items.map((j) => <div key={j.id} className="border-b py-2 flex items-center gap-2 flex-wrap text-xs" style={{ borderColor: 'var(--border)' }}>
-            <span className="font-mono">#{j.id} · {j.time}</span><Pill mono>{j.target_id}</Pill><Pill>{j.job_type}</Pill>
-            <Pill tone="accent">{j.trigger_source}</Pill><span className="flex-1 break-all">{j.error_message || j.summary || '—'}</span><JobStatus status={j.status} />
+          {jobs.items.map((j) => <div key={j.id} className="border-b py-2 flex flex-col text-xs" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono">#{j.id} · {j.time}</span><Pill mono>{j.target_id}</Pill><Pill>{j.job_type}</Pill>
+              <Pill tone="accent">{j.trigger_source}</Pill><span className="flex-1 break-all">{j.error_message || j.summary || '—'}</span><JobStatus status={j.status} />
+            </div>
+            {j.status === 'running' && <SyncJobProgressBar progress={j.progress} />}
           </div>)}
           <Pagination page={jobs.page} size={jobs.page_size} total={jobs.total} onPage={onPage} />
         </>}

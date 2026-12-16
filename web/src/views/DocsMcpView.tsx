@@ -1,14 +1,30 @@
-import { useCallback, useState } from 'react';
-import { BookOpen, Code2, Copy, ExternalLink, Eye, Maximize2, Search, Terminal, X } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+import { BookOpen, Check, Code2, Copy, ExternalLink, Eye, Maximize2, Search, Terminal, X } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useResource } from '../api/useResource';
+import { MarkdownViewer } from '../components/MarkdownViewer';
 import { Pill, ResourceNotice } from '../components/ui';
 import { formatTime } from '../lib/utils';
 import type { DocFileRef, DocProject } from '../types/shiphub';
 
 const docKey = (doc: DocFileRef) => `${doc.project_id}:${doc.path}`;
 const isHTMLPath = (p?: string) => !!p && /\.(html?)$/i.test(p);
+const isMarkdownPath = (p?: string) => !!p && /\.(md|markdown|mdx)$/i.test(p);
 const entities: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&#34;': '"', '&#39;': "'" };
+
+function resolveRelativePath(basePath: string, href: string): string {
+  const cleanHref = href.split('#')[0].split('?')[0].trim();
+  if (!cleanHref) return '';
+  if (cleanHref.startsWith('/')) return cleanHref.replace(/^\/+/, '');
+  const parts = basePath.split('/');
+  parts.pop();
+  for (const seg of cleanHref.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join('/');
+}
 
 function HighlightedSnippet({ snippet }: { snippet: string }) {
   let highlighted = false;
@@ -32,11 +48,16 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
   const [query, setQuery] = useState('');
   const [project, setProject] = useState('');
   const [selected, setSelected] = useState('');
-  const [htmlViewMode, setHtmlViewMode] = useState<'preview' | 'source'>('preview');
+  const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
+  const [copiedDoc, setCopiedDoc] = useState(false);
 
   const loadSearch = useCallback((signal: AbortSignal) => apiClient.searchDocs(query, project, signal), [query, project]);
   const search = useResource(query ? JSON.stringify([query, project]) : null, loadSearch);
+  const allProjectFiles = useMemo(
+    () => (projects ?? []).flatMap((item) => (item.files ?? []).map((file) => ({ ...file, project_id: item.project_id }))),
+    [projects],
+  );
   const files: DocFileRef[] | undefined = query ? search.data : projects
     ?.filter((item) => !project || item.project_id === project)
     .flatMap((item) => (item.files ?? []).map((file) => ({ ...file, project_id: item.project_id })));
@@ -50,7 +71,31 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
   const activeDoc = content.data;
   const projectOptions = projects?.map((item) => item.project_id) ?? [];
   const activeIsHTML = isHTMLPath(activeDoc?.path);
+  const activeIsMarkdown = isMarkdownPath(activeDoc?.path);
   const rawText = activeDoc ? activeDoc.lines.join('\n') : '';
+
+  const navigateRelativeDoc = useCallback((href: string): boolean => {
+    if (!activeDoc) return false;
+    const resolved = resolveRelativePath(activeDoc.path, href);
+    if (!resolved) return false;
+    const lowerResolved = resolved.toLowerCase();
+    const target = allProjectFiles.find((f) =>
+      f.project_id === activeDoc.project_id && (
+        f.path.toLowerCase() === lowerResolved || f.path.toLowerCase().endsWith('/' + lowerResolved)
+      ),
+    ) ?? allProjectFiles.find((f) => f.path.toLowerCase() === lowerResolved || f.path.toLowerCase().endsWith('/' + lowerResolved));
+    if (!target) return false;
+    if (query) {
+      setQuery('');
+      setInput('');
+    }
+    if (project && project !== target.project_id) {
+      setProject('');
+    }
+    setSelected(docKey(target));
+    setViewMode('preview');
+    return true;
+  }, [activeDoc, allProjectFiles, query, project]);
 
   function openInNewTab() {
     if (!rawText) return;
@@ -58,6 +103,17 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank', 'noopener,noreferrer');
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async function copyFullDoc() {
+    if (!rawText) return;
+    try {
+      await navigator.clipboard.writeText(rawText);
+      setCopiedDoc(true);
+      window.setTimeout(() => setCopiedDoc(false), 1800);
+    } catch {
+      /* ignore clipboard failure */
+    }
   }
 
   return <div className="flex flex-col gap-3.5">
@@ -94,11 +150,12 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
             const id = docKey(file);
             const active = current && docKey(current) === id;
             const html = isHTMLPath(file.path);
-            return <button key={id} className="text-left p-2.5 rounded-lg border cursor-pointer" onClick={() => { setSelected(id); setHtmlViewMode('preview'); }}
+            return <button key={id} className="text-left p-2.5 rounded-lg border cursor-pointer" onClick={() => { setSelected(id); setViewMode('preview'); }}
               style={{ background: active ? 'var(--accent-soft)' : 'transparent', borderColor: active ? 'var(--accent)' : 'transparent' }}>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Pill mono>{file.project_id}</Pill>
                 {html && <Pill tone="purple">HTML 原型</Pill>}
+                {file.storage_provider && file.storage_provider !== 'local' && <Pill tone="cyan" mono>{file.storage_provider}</Pill>}
               </div>
               <div className="font-semibold text-xs mt-1">{file.title}</div>
               <div className="font-mono text-xs break-all" style={{ color: 'var(--text-muted)' }}>{file.path}</div>
@@ -113,26 +170,50 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
           <div className="flex flex-wrap items-center gap-2 pb-3 mb-3 border-b text-xs" style={{ borderColor: 'var(--border)' }}>
             <Pill tone="accent" mono>{activeDoc.project_id}</Pill>
             {activeIsHTML && <Pill tone="purple">HTML 原型</Pill>}
+            {activeIsMarkdown && <Pill tone="cyan">Markdown</Pill>}
+            {activeDoc.storage_provider && activeDoc.storage_provider !== 'local' && (
+              <Pill tone="green" mono>{activeDoc.storage_provider}</Pill>
+            )}
             <span className="font-mono">{activeDoc.path}</span>
             <span style={{ color: 'var(--text-muted)' }}>{activeDoc.commit_sha.slice(0, 12)} · {activeDoc.lines.length} 行 · {formatTime(activeDoc.updated_at)}</span>
-            {activeIsHTML && (
-              <div className="ml-auto flex items-center gap-1.5 flex-wrap">
-                <button className={`sh-btn sh-btn-sm ${htmlViewMode === 'preview' ? 'sh-btn-primary' : ''}`} onClick={() => setHtmlViewMode('preview')}>
-                  <Eye size={12} /> 原型预览
-                </button>
-                <button className={`sh-btn sh-btn-sm ${htmlViewMode === 'source' ? 'sh-btn-primary' : ''}`} onClick={() => setHtmlViewMode('source')}>
-                  <Code2 size={12} /> 查看源码
-                </button>
-                <button className="sh-btn sh-btn-sm" onClick={() => setFullscreenPreview(true)} title="全屏弹窗预览">
+            <div className="ml-auto flex items-center gap-1.5 flex-wrap">
+              {(activeIsHTML || activeIsMarkdown) && (
+                <>
+                  <button className={`sh-btn sh-btn-sm ${viewMode === 'preview' ? 'sh-btn-primary' : ''}`} onClick={() => setViewMode('preview')}>
+                    <Eye size={12} /> {activeIsHTML ? '原型预览' : '渲染预览'}
+                  </button>
+                  <button className={`sh-btn sh-btn-sm ${viewMode === 'source' ? 'sh-btn-primary' : ''}`} onClick={() => setViewMode('source')}>
+                    <Code2 size={12} /> 查看源码
+                  </button>
+                </>
+              )}
+              <button className="sh-btn sh-btn-sm" onClick={() => void copyFullDoc()} title="复制全文">
+                {copiedDoc ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制</>}
+              </button>
+              {(activeIsHTML || activeIsMarkdown) && (
+                <button className="sh-btn sh-btn-sm" onClick={() => setFullscreenPreview(true)} title="全屏阅读">
                   <Maximize2 size={12} /> 全屏
                 </button>
+              )}
+              {activeDoc.oss_url && (
+                <a
+                  href={activeDoc.oss_url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="sh-btn sh-btn-sm inline-flex items-center gap-1"
+                  title={activeDoc.object_key ? `OSS 对象：${activeDoc.object_key}` : '打开 OSS 存储原文件'}
+                >
+                  <ExternalLink size={12} /> OSS 原文件
+                </a>
+              )}
+              {activeIsHTML && (
                 <button className="sh-btn sh-btn-sm" onClick={openInNewTab} title="在新标签页打开">
                   <ExternalLink size={12} /> 新窗口
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-          {activeIsHTML && htmlViewMode === 'preview' ? (
+          {activeIsHTML && viewMode === 'preview' ? (
             <div className="flex-1 flex flex-col gap-2 min-h-[540px]">
               <iframe
                 key={`${activeDoc.project_id}:${activeDoc.path}:${activeDoc.commit_sha}`}
@@ -146,15 +227,19 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
                 已在安全隔离沙盒中运行 HTML 与 JavaScript（无法访问管理后台 Cookie 与 API）。
               </p>
             </div>
+          ) : activeIsMarkdown && viewMode === 'preview' ? (
+            <div className="flex-1 overflow-y-auto max-h-[680px] pr-1">
+              <MarkdownViewer content={rawText} onNavigateLink={navigateRelativeDoc} />
+            </div>
           ) : (
-            <pre className="sh-code whitespace-pre-wrap break-words flex-1">{rawText}</pre>
+            <pre className="sh-code whitespace-pre-wrap break-words flex-1 max-h-[680px] overflow-y-auto">{rawText}</pre>
           )}
         </>}
         {!current && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>选择文档或 HTML 原型图查看正文与交互预览。</p>}
       </div>
     </div>
 
-    {fullscreenPreview && activeDoc && activeIsHTML && (
+    {fullscreenPreview && activeDoc && (activeIsHTML || activeIsMarkdown) && (
       <div
         className="fixed inset-0 z-[75] flex items-center justify-center bg-black/75 backdrop-blur-[3px] p-4"
         onClick={(e) => { if (e.target === e.currentTarget) setFullscreenPreview(false); }}
@@ -167,21 +252,30 @@ export function DocsMcpView({ projects, onOpenDocSources, onOpenMcpConfig, onOpe
         >
           <div className="px-4 py-3 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--border)' }}>
             <div className="flex items-center gap-2 min-w-0 text-xs">
-              <Pill tone="purple">HTML 原型预览</Pill>
+              <Pill tone={activeIsHTML ? 'purple' : 'cyan'}>{activeIsHTML ? 'HTML 原型预览' : 'Markdown 阅读模式'}</Pill>
               <strong className="truncate">{activeDoc.title || activeDoc.path}</strong>
               <span className="font-mono truncate" style={{ color: 'var(--text-muted)' }}>{activeDoc.path}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <button className="sh-btn sh-btn-sm" onClick={openInNewTab}><ExternalLink size={12} /> 新窗口打开</button>
+              {activeIsHTML && <button className="sh-btn sh-btn-sm" onClick={openInNewTab}><ExternalLink size={12} /> 新窗口打开</button>}
               <button className="sh-btn sh-btn-sm" onClick={() => setFullscreenPreview(false)} aria-label="关闭"><X size={14} /></button>
             </div>
           </div>
-          <iframe
-            title={`fullscreen-${activeDoc.path}`}
-            srcDoc={rawText}
-            sandbox="allow-scripts allow-forms allow-modals allow-popups"
-            className="w-full flex-1 bg-white"
-          />
+          {activeIsHTML ? (
+            <iframe
+              title={`fullscreen-${activeDoc.path}`}
+              srcDoc={rawText}
+              sandbox="allow-scripts allow-forms allow-modals allow-popups"
+              className="w-full flex-1 bg-white"
+            />
+          ) : (
+            <div className="flex-1 overflow-y-auto px-6 py-5 max-w-5xl w-full mx-auto">
+              <MarkdownViewer content={rawText} onNavigateLink={(href) => {
+                const ok = navigateRelativeDoc(href);
+                return ok;
+              }} />
+            </div>
+          )}
         </div>
       </div>
     )}

@@ -37,10 +37,44 @@ type Scheduler struct {
 	JobTimeout time.Duration
 	wake       chan struct{}
 	wg         sync.WaitGroup
+
+	progressMu sync.RWMutex
+	progress   map[int64]Progress
 }
 
 func New(database *db.DB, report *slog.Logger) *Scheduler {
-	return &Scheduler{DB: database, Report: report, wake: make(chan struct{}, 1)}
+	return &Scheduler{
+		DB:       database,
+		Report:   report,
+		wake:     make(chan struct{}, 1),
+		progress: make(map[int64]Progress),
+	}
+}
+
+func (s *Scheduler) setProgress(id int64, p Progress) {
+	s.progressMu.Lock()
+	if s.progress == nil {
+		s.progress = make(map[int64]Progress)
+	}
+	s.progress[id] = p
+	s.progressMu.Unlock()
+}
+
+func (s *Scheduler) clearProgress(id int64) {
+	s.progressMu.Lock()
+	delete(s.progress, id)
+	s.progressMu.Unlock()
+}
+
+func (s *Scheduler) getProgress(id int64) *Progress {
+	s.progressMu.RLock()
+	p, ok := s.progress[id]
+	s.progressMu.RUnlock()
+	if !ok {
+		return nil
+	}
+	cp := p
+	return &cp
 }
 
 func (s *Scheduler) Start(ctx context.Context, workers int) error {
@@ -129,11 +163,19 @@ func (s *Scheduler) work(ctx context.Context) {
 			}
 			s.wakeWorker()
 			jobCtx, cancel := context.WithTimeout(ctx, s.JobTimeout)
+			jobCtx = WithProgress(jobCtx, func(p Progress) {
+				s.setProgress(id, p)
+			})
+			s.setProgress(id, Progress{
+				Stage:     "准备同步",
+				UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+			})
 			summary, err := s.run(jobCtx, task)
 			if jobCtx.Err() == context.DeadlineExceeded && err != nil {
 				err = fmt.Errorf("sync timeout after %s: %w", s.JobTimeout, err)
 			}
 			cancel()
+			s.clearProgress(id)
 			s.finish(ctx, id, summary, err)
 			continue
 		}
@@ -203,6 +245,7 @@ type Job struct {
 	Status   string     `json:"status"`
 	Summary  string     `json:"summary"`
 	Error    string     `json:"error_message"`
+	Progress *Progress  `json:"progress,omitempty"`
 	Created  time.Time  `json:"created_at"`
 	Started  *time.Time `json:"started_at"`
 	Finished *time.Time `json:"finished_at"`
@@ -226,6 +269,9 @@ func (s *Scheduler) Jobs(ctx context.Context, target string, limit, offset int) 
 		if err := rows.Scan(&job.ID, &job.Target, &job.Kind, &job.Trigger, &job.Status, &job.Summary, &job.Error,
 			&job.Created, &job.Started, &job.Finished); err != nil {
 			return nil, 0, err
+		}
+		if job.Status == "running" {
+			job.Progress = s.getProgress(job.ID)
 		}
 		result = append(result, job)
 	}

@@ -421,18 +421,26 @@ export function AssetDetailDrawer({ asset, onClose, onCopy }: { asset: StoreAsse
   </Drawer>;
 }
 
-export function StorePublishDrawer({ apps, onClose, onSync }: {
-  apps: AppItem[]; onClose: Close; onSync: (target: string) => void;
+export { SharedRepoDrawer, SharedAssetPublishDrawer } from './StoreDrawers';
+
+export function StorePublishDrawer({ apps, sharedRepo, onClose, onSync }: {
+  apps: AppItem[]; sharedRepo?: { enabled: boolean; repo: string; branch?: string }; onClose: Close; onSync: (target: string) => void;
 }) {
   const [target, setTarget] = useState('all');
   const available = apps.filter((app) => app.enabled && app.modules?.store && app.assets_repo);
+  const pathHint = target === 'all'
+    ? 'shared/<category>/<asset_id>/manifest.json\n<app_id>/<category>/<asset_id>/manifest.json'
+    : target === 'shared_assets'
+      ? 'shared/<category>/<asset_id>/manifest.json'
+      : `${target}/<category>/<asset_id>/manifest.json`;
   return <Drawer open title="GitOps 资源发布" onClose={onClose}>
     <Field label="同步目标"><select className="sh-select" value={target} onChange={(e) => setTarget(e.target.value)}>
       <option value="all">所有已配置资源仓</option>
+      {sharedRepo?.enabled && <option value="shared_assets">跨应用共享资源仓 (shared · {sharedRepo.repo})</option>}
       {available.map((app) => <option key={app.id} value={app.id}>{app.name} ({app.id})</option>)}
     </select></Field>
-    <p className="text-xs">提交资源包及 manifest.json 到已配置仓库。索引任务会校验归属、预览和产物，再更新资源目录。</p>
-    <pre className="sh-code">{target === 'all' ? 'assets/<app_id 或 shared>/<category>/<asset_id>/manifest.json' : `assets/${target}/<category>/<asset_id>/manifest.json`}</pre>
+    <p className="text-xs">提交资源包及 manifest.json 到已配置仓库的根目录路径。索引任务会校验归属、预览和产物，再更新资源目录。</p>
+    <pre className="sh-code">{pathHint}</pre>
     <button className="sh-btn sh-btn-primary self-start" onClick={() => onSync(target)}>提交资源同步任务</button>
   </Drawer>;
 }

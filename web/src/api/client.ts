@@ -4,8 +4,8 @@ import type {
   ConfigYAML, CrashGroupItem, CrashReportInput, CrashReportItem, DashboardData, DocFileItem, DocFileRef, DocProject,
   GitHubTokenInput, GitHubTokenItem, GitHubTokenListData, GitHubTokenTestResult, JobType, LocalCacheFile,
   LoginCredentials, LoginResult, MinimumVersions, Page, ProbeRecord, ProtocolResponse, ReleaseItem, RemoteConfigItem,
-  SSLStatus, StoragePolicy, StorageProviderConfig, StorageProviderItem, StoreAssetItem, StoreFilters, StoreManifest,
-  SyncJobItem, SystemMonitor, TOTPSetup, VersionCheckResult, WebhookReceipt, WhitelistEntry,
+  SSLStatus, SharedAssetPublishResult, SharedAssetsRepoConfig, StoragePolicy, StorageProviderConfig, StorageProviderItem,
+  StoreAssetItem, StoreFilters, StoreManifest, SyncJobItem, SystemMonitor, TOTPSetup, VersionCheckResult, WebhookReceipt, WhitelistEntry,
 } from '../types/shiphub';
 
 const admin = '/admin/api';
@@ -190,6 +190,10 @@ export const apiClient = {
     const dto = await read<Page<StoreDTO>>(query('/store/assets', { ...filters, page, page_size: 20 }), signal);
     return { ...dto, items: dto.items.map(toAsset) };
   },
+  sharedRepo: (signal?: AbortSignal) => read<SharedAssetsRepoConfig>('/store/shared-repo', signal),
+  saveSharedRepo: (input: SharedAssetsRepoConfig) => write<SharedAssetsRepoConfig>('/store/shared-repo', 'PUT', input),
+  publishSharedAsset: (formData: FormData) =>
+    envelope<SharedAssetPublishResult>(`${admin}/store/shared-assets`, { method: 'POST', body: formData }),
   async storage(signal?: AbortSignal): Promise<StorageData> {
     const dto = await read<StorageDTO>('/storage', signal);
     return {
