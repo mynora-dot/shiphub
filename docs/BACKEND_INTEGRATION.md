@@ -82,7 +82,7 @@ GitHub Webhook 使用 `POST /api/v1/webhooks/github`，选择 JSON、Release 和
 
 监控页检查 ShipHub 自身版本时，若 GitHub 拒绝 `GITHUB_TOKEN`（HTTP 401 或 403），会匿名重试公开的 Release 或标签接口。这只影响版本检查。私有仓库同步出现鉴权错误时，仍需检查该应用绑定的令牌或环境变量中的默认令牌。
 
-1. 在 Release 上传包含平台与架构的安装包，例如 `sample-app-1.2.0-android-arm64.apk`。可随包上传 `SHA256SUMS.txt` 或 `<文件名>.sha256`，也可由同步任务计算。用 `/updates/latest?platform=android&arch=arm64&current_version=1.1.0` 检查 `data.asset`，随后请求其中的 `download_url`。
+1. 在 Release 上传包含平台与架构的安装包，例如 `sample-app-1.2.0-android-arm64.apk`。可随包上传 `SHA256SUMS.txt` 或 `<文件名>.sha256`，也可由同步任务计算。用 `/updates/latest?platform=android&arch=arm64&current_version=1.1.0` 检查 `data.asset`，随后请求其中的 `download_url`。标准 JSON 接口支持可选的 `formats=exe,msi` 等格式过滤（最多 8 个小写扩展名，不含点号），先过滤再选最新版本。未指定时保留原有行为。仅 ZIP 已就绪的版本不会被推送给只接受安装器的客户端。
 2. 启用 `updater_adapters.tauri`、`electron` 或 `sparkle` 后使用各框架对应的路由。Tauri 和 Sparkle 从同名 `<文件名>.sig` 读取签名。Sparkle 支持纯 EdDSA 签名以及 `sign_update` 输出中的 `edSignature="…"`。Electron 使用计算出的 SHA-512，Windows、macOS、Linux 分别使用 EXE、ZIP、AppImage，按需传入 `arch`。上线前用目标客户端验证客户端的签名配置和安装包格式。
 3. 将资源置于 `<app_id>/<category>/<asset_id>/manifest.json` 或 `shared/<category>/<asset_id>/manifest.json`。共享资源的 `app_id` 为 `"*"`。安装包可来自 Git blob、Git LFS 或 manifest 内 `artifact.github_release_asset_id` 指定的同仓库 Release Asset。旧字段 `artifact.github_asset_id` 仍可使用，两者同时填写时值须一致。Manifest 必须声明文件大小与 SHA-256，JSON 附件同样按这两项校验。图标支持 WebP 或 PNG，截图使用 WebP，每张最多 100 KiB。详情接口先匹配独有资源，再查共享资源。客户端可传 `app_version`、`platform` 和 `include_shared` 来约束结果。
 4. 在 `beta_mode: whitelist` 下，未授权 `device_id` 请求 `channel=beta` 时回退稳定版。开启 `modules.crash_report` 后可提交 `app_version`、`platform`、`os_version`、`error_message` 和 `stack_trace`，每条最多 32 KiB，同一 IP 每分钟最多 5 次，保留 30 天。
@@ -93,7 +93,8 @@ GitHub Webhook 使用 `POST /api/v1/webhooks/github`，选择 JSON、Release 和
 
 - 单个驱动的探活时限为 30 秒，临时对象清理另有 5 秒。遇到网络中断、HTTP 408 或 5xx 时，探针会重试一次 GET。签名被拒绝或内容不匹配会直接报错。
 - `aliyun-oss`、`cloudflare-r2`、`s3` 和 `tencent-cos` 上传达到 16 MiB 的可定位文件时，默认使用 8 MiB 分片，最多并发上传两片。SDK 可单独重试失败的分片。凭证需允许初始化、上传、完成和取消分片上传。探活会额外用一个很小的分片执行初始化、上传和合并，失败时尝试取消，并清理测试对象。
-- 签名 GET 探测失败时暂停该驱动的跳转，签名读取恢复后重新启用。网关对远端文件做签名读取检查，成功结果缓存一分钟，`HEAD` 强制检查。无法跳转时依次尝试已校验缓存、存储源站和 GitHub。客户端收到 `302` 后若下载域名发生故障，应重新请求网关链接。
+- 驱动的签名 GET 探测失败时暂停跳转并清除该驱动的文件检查记录，签名读取恢复后重新启用。网关按对象和大小缓存读取检查结果一分钟。网络错误、HTTP 408 或 5xx 最多重试一次，两次合计不超过 8 秒。若最后一次探测超时，普通下载可以沿用过去 10 分钟内同一对象的成功检查结果，续传还要求曾确认支持 Range。每次跳转仍会重新签名。`HEAD` 强制检查，不接受过期记录；鉴权拒绝、文件不存在或大小不符会立即清除记录。
+- 无法跳转时依次尝试已校验缓存、存储源站和 GitHub。客户端收到 `302` 后若下载域名发生故障，应重新请求网关链接。网关返回 `410` 时应重新获取下载链接，续传前须确认版本、大小及 SHA-256 没有变化。
 - 资源指定的驱动优先于应用绑定。路由结果为 `local` 且体积高于阈值时，分流到 `default_large_storage`。默认阈值为 20 MiB，未配置默认远程驱动时保留在本地。应用可覆盖阈值。
 - `aliyun-oss` 使用阿里云 OSS V4 签名。`endpoint` 使用对应地域的服务地址，`domain` 可填已经绑定至该桶的 CNAME。`tencent-cos` 与 `s3` 使用 SigV4，经自定义 `domain` 下载时，网关须识别签名使用的主机名与路径中的桶名。首次配置先保持 `domain` 为空并运行探针。
 - `cloudflare-r2` 默认直签到 R2 S3 API，`region` 填 `auto`。使用加速域名时，将 Worker 绑定到专用下载域名，设置 `R2_API_ORIGIN` 为与 `endpoint` 相同的 HTTPS 源站，`R2_BUCKET` 为与 `bucket` 相同的桶名。将 Worker 域名填入 `domain` 后再跑探针。Worker 仅转发该桶的签名 GET，保留 Range，由 R2 校验签名。桶保持私有。 [R2 Worker](../deploy/r2-download-worker.js)

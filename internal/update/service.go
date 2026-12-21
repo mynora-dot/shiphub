@@ -48,6 +48,7 @@ type Query struct {
 	Current  string
 	Device   string
 	Adapter  string
+	Formats  []string
 }
 
 type Result struct {
@@ -187,6 +188,10 @@ func (s *Service) Latest(ctx context.Context, a config.App, q Query) (Result, er
 }
 
 func preference(q Query, asset Asset) int {
+	// A newer archive must not hide an older installer the client can open.
+	if len(q.Formats) > 0 && !slices.Contains(q.Formats, asset.Format) {
+		return 0
+	}
 	name := strings.ToLower(asset.FileName)
 	var format int
 	switch q.Adapter {

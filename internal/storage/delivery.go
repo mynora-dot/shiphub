@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -27,66 +29,100 @@ type deliveryHealth struct {
 }
 
 type deliveryCheck struct {
-	until  time.Time
-	ranges bool
+	until, staleUntil time.Time
+	ranges            bool
 }
 
 func (h *deliveryHealth) recordRead(ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !ok {
+		h.checked = nil
+	}
 	h.down = !ok
-	h.checked = nil
 }
 
-// Probe with a real, signed GET: some delivery gateways only accept GET.
-// Check each object once per minute, and on explicit HEAD requests.
+// Never cache a signed URL. The caller signs each redirect separately.
 func (h *deliveryHealth) CanRedirect(r *http.Request, key, location string, size int64) bool {
 	needsRange := r.Header.Get("Range") != ""
+	key = fmt.Sprintf("%d:%s", size, key)
 	h.mu.Lock()
 	down, recent := h.down, h.checked[key]
 	h.mu.Unlock()
-	if down {
+	if down || r.Context().Err() != nil {
 		return false
 	}
 	if r.Method != http.MethodHead && time.Now().Before(recent.until) {
 		return !needsRange || recent.ranges
 	}
-	result, _, _ := h.checks.Do(key, func() (any, error) {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	// A disconnected caller must not cancel the shared check for other downloads.
+	done := h.checks.DoChan(key, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 8*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
-		if err != nil {
-			return deliveryCheck{}, nil
-		}
-		req.Header.Set("Range", "bytes=0-0")
-		req.Header.Set("Accept-Encoding", "identity")
-		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, err := client.Do(req)
-		if err != nil {
-			return deliveryCheck{}, nil
-		}
-		defer resp.Body.Close()
-		ranges := resp.StatusCode == http.StatusPartialContent && resp.Header.Get("Content-Range") == fmt.Sprintf("bytes 0-0/%d", size) &&
-			(resp.ContentLength == 1 || resp.ContentLength == -1)
-		valid := ranges || resp.StatusCode == http.StatusOK && resp.ContentLength == size
-		if valid {
-			var first [1]byte
-			_, err = io.ReadFull(resp.Body, first[:])
-			valid = err == nil
+		check, err := probeDelivery(ctx, location, size)
+		if err != nil && ctx.Err() == nil {
+			check, err = probeDelivery(ctx, location, size)
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if !valid || h.down {
+		if h.down {
+			return deliveryCheck{}, nil
+		}
+		// A slow path from the gateway to the edge need not affect the client.
+		// Only a timeout may reuse a previous success, never a rejection or bad range.
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() && time.Now().Before(h.checked[key].staleUntil) {
+			return h.checked[key], nil
+		}
+		if check.until.IsZero() {
 			delete(h.checked, key)
 			return deliveryCheck{}, nil
 		}
 		if h.checked == nil || len(h.checked) >= 2048 {
 			h.checked = make(map[string]deliveryCheck)
 		}
-		check := deliveryCheck{until: time.Now().Add(time.Minute), ranges: ranges}
 		h.checked[key] = check
 		return check, nil
 	})
-	check := result.(deliveryCheck)
-	return !check.until.IsZero() && (!needsRange || check.ranges)
+	select {
+	case <-r.Context().Done():
+		return false
+	case result := <-done:
+		check := result.Val.(deliveryCheck)
+		if r.Method == http.MethodHead && !time.Now().Before(check.until) {
+			return false
+		}
+		return !check.until.IsZero() && (!needsRange || check.ranges)
+	}
+}
+
+// Only transient failures return an error for retry. A definitive response
+// invalidates previous evidence immediately, including on a forced HEAD check.
+func probeDelivery(ctx context.Context, location string, size int64) (deliveryCheck, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
+	if err != nil {
+		return deliveryCheck{}, nil
+	}
+	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("Accept-Encoding", "identity")
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return deliveryCheck{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500 {
+		return deliveryCheck{}, fmt.Errorf("delivery probe HTTP %d", resp.StatusCode)
+	}
+	ranges := resp.StatusCode == http.StatusPartialContent && resp.Header.Get("Content-Range") == fmt.Sprintf("bytes 0-0/%d", size) &&
+		(resp.ContentLength == 1 || resp.ContentLength == -1)
+	if !ranges && !(resp.StatusCode == http.StatusOK && resp.ContentLength == size) {
+		return deliveryCheck{}, nil
+	}
+	var first [1]byte
+	if _, err = io.ReadFull(resp.Body, first[:]); err != nil {
+		return deliveryCheck{}, err
+	}
+	now := time.Now()
+	return deliveryCheck{until: now.Add(time.Minute), staleUntil: now.Add(10 * time.Minute), ranges: ranges}, nil
 }

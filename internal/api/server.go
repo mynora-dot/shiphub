@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -266,6 +267,8 @@ func updateQuery(c *gin.Context, q update.Query) bool {
 	return false
 }
 
+var updateFormats = regexp.MustCompile(`^[a-z0-9]{1,16}(,[a-z0-9]{1,16}){0,7}$`)
+
 func (s *Server) latest(c *gin.Context) {
 	app, ok := s.app(c, true, func(m *config.Modules) bool { return m.Updates })
 	if !ok {
@@ -273,6 +276,13 @@ func (s *Server) latest(c *gin.Context) {
 	}
 	q := update.Query{Platform: c.Query("platform"), Arch: c.Query("arch"),
 		Channel: normalizeChannel(c.Query("channel")), Current: c.Query("current_version"), Device: c.Query("device_id")}
+	if formats, supplied := c.GetQuery("formats"); supplied {
+		if !updateFormats.MatchString(formats) {
+			invalid(c, "formats must be a comma-separated list of up to 8 lowercase file extensions")
+			return
+		}
+		q.Formats = strings.Split(formats, ",")
+	}
 	if !updateQuery(c, q) {
 		return
 	}
